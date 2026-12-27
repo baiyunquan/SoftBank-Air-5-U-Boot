@@ -568,6 +568,8 @@ static int ipq807x_eth_snd(struct eth_device *dev, void *packet, int length)
 	return EDMA_TX_OK;
 }
 
+static int ipq807x_update_links(struct ipq807x_eth_dev *priv, bool initial);
+
 static int ipq807x_eth_recv(struct eth_device *dev)
 {
 	struct ipq807x_eth_dev *priv = dev->priv;
@@ -577,6 +579,16 @@ static int ipq807x_eth_recv(struct eth_device *dev)
 	volatile u32 reg_data;
 	u32 rxdesc_intr_status = 0;
 	int i;
+
+#ifdef CONFIG_TARGET_IPQ807X_OPPO_CKB01
+	static ulong checked;
+
+	/* Do not restart the DMA rings or the TCP server on cable changes. */
+	if (get_timer(checked) >= 500) {
+		checked = get_timer(0);
+		ipq807x_update_links(priv, false);
+	}
+#endif
 
 	/*
 	 * Read RxDesc intr status
@@ -878,14 +890,14 @@ static int get_sgmii_mode(int port_id)
 		return -1;
 }
 
-static int ipq807x_eth_init(struct eth_device *eth_dev, bd_t *this)
+static int ipq807x_update_links(struct ipq807x_eth_dev *priv, bool initial)
 {
-	struct ipq807x_eth_dev *priv = eth_dev->priv;
-	struct ipq807x_edma_common_info *c_info = priv->c_info;
-	struct ipq807x_edma_hw *ehw = &c_info->hw;
 	static int current_active_port = -1, previous_active_port = -1;
 	int i;
-	uint32_t data;
+#ifdef CONFIG_TARGET_IPQ807X_OPPO_CKB01
+	static int previous_speed[2];
+	static int previous_duplex[2];
+#endif
 	u8 status;
 	struct phy_ops *phy_get_ops;
 	fal_port_speed_t speed;
@@ -912,7 +924,10 @@ static int ipq807x_eth_init(struct eth_device *eth_dev, bd_t *this)
 
 	phy_node = fdt_path_offset(gd->fdt_blob, "/ess-switch/port_phyinfo");
 
+	/* Both CKB01 jacks are recovery ports. */
+#ifndef CONFIG_TARGET_IPQ807X_OPPO_CKB01
 	active_port = getenv("active_port");
+#endif
 	if (active_port != NULL) {
 		current_active_port = simple_strtol(active_port, NULL, 10);
 		if (current_active_port < 0 || current_active_port > 5)
@@ -931,7 +946,11 @@ static int ipq807x_eth_init(struct eth_device *eth_dev, bd_t *this)
 	 * we will proceed even if single link is up
 	 * else we will return with -1;
 	 */
-	for (i =  0; i < PHY_MAX; i++) {
+	for (i = 0; i < PHY_MAX; i++) {
+#ifdef CONFIG_TARGET_IPQ807X_OPPO_CKB01
+		if (i >= ARRAY_SIZE(previous_speed))
+			break;
+#endif
 		if (current_active_port != -1 && i != current_active_port) {
 			ipq807x_gmac_port_disable(i);
 			ppe_port_bridge_txmac_set(i + 1, 1);
@@ -974,8 +993,28 @@ static int ipq807x_eth_init(struct eth_device *eth_dev, bd_t *this)
 					phy_addr = i;
 			}
 			status = phy_get_ops->phy_get_link_status(priv->mac_unit, phy_addr);
-			phy_get_ops->phy_get_speed(priv->mac_unit, phy_addr, &speed);
-			phy_get_ops->phy_get_duplex(priv->mac_unit, phy_addr, &duplex);
+#ifdef CONFIG_TARGET_IPQ807X_OPPO_CKB01
+			if (status) {
+				if (initial || previous_speed[i]) {
+					printf("Air 5: LAN%d PHY%d down\n", i + 1, phy_addr);
+					ppe_port_bridge_txmac_set(i + 1, 1);
+					previous_speed[i] = 0;
+				}
+				continue;
+			}
+#endif
+			if (phy_get_ops->phy_get_speed(priv->mac_unit, phy_addr, &speed) ||
+			    phy_get_ops->phy_get_duplex(priv->mac_unit, phy_addr, &duplex))
+				continue;
+#ifdef CONFIG_TARGET_IPQ807X_OPPO_CKB01
+			if (!initial && previous_speed[i] == speed && previous_duplex[i] == duplex) {
+				linkup++;
+				continue;
+			}
+			previous_speed[i] = speed;
+			previous_duplex[i] = duplex;
+			printf("Air 5: LAN%d PHY%d up %u Mbps\n", i + 1, phy_addr, speed);
+#endif
 		}
 
 		if (status == 0)
@@ -1128,6 +1167,18 @@ static int ipq807x_eth_init(struct eth_device *eth_dev, bd_t *this)
 		else
 			ipq807x_pqsgmii_speed_set(i, mac_speed, status);
 	}
+
+	return linkup;
+}
+
+static int ipq807x_eth_init(struct eth_device *eth_dev, bd_t *this)
+{
+	struct ipq807x_eth_dev *priv = eth_dev->priv;
+	struct ipq807x_edma_common_info *c_info = priv->c_info;
+	struct ipq807x_edma_hw *ehw = &c_info->hw;
+	uint32_t data;
+	int i;
+	int linkup = ipq807x_update_links(priv, true);
 
 	if (linkup <= 0) {
 		/* No PHY link is alive */
@@ -1865,7 +1916,11 @@ int ipq807x_edma_init(void *edma_board_cfg)
 		if (ret)
 			goto init_failed;
 
-		for (phy_id =  0; phy_id < PHY_MAX; phy_id++) {
+		for (phy_id = 0; phy_id < PHY_MAX; phy_id++) {
+#ifdef CONFIG_TARGET_IPQ807X_OPPO_CKB01
+			if (phy_id >= 2)
+				break;
+#endif
 			if (phy_node >= 0) {
 				phy_addr = phy_info[phy_id]->phy_address;
 			} else {

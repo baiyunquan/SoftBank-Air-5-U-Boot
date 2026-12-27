@@ -11,6 +11,7 @@
 <button data-tab="boot" aria-pressed="true">启动系统</button>
 <button data-tab="usb" aria-pressed="false">虚拟 U 盘</button>
 <button data-tab="spi" aria-pressed="false">更新 U-Boot</button>
+<button data-tab="logs" aria-pressed="false">运行日志</button>
 </nav>
 <section id="boot">
 <article>
@@ -24,11 +25,17 @@
 <p>插入 U 盘。默认读取第一个 FAT 分区根目录下的 <code>uImage-initramfs.itb</code>。</p>
 <button id="external" class="secondary">读取 U 盘并启动</button>
 </article>
+<article>
+<h2>从内置 NAND 启动</h2>
+<p>跳过外置 U 盘，读取 SDX55 虚拟启动盘 LUN0 上的 FIT。请先拔掉外置盘，避免旧版系统选错根分区。</p>
+<button id="check" class="secondary">仅检查内置启动盘</button>
+<button id="internal" class="secondary">从内置虚拟盘启动</button>
+</article>
 </section>
 <section id="usb" hidden>
 <article>
 <h2>SDX55 虚拟存储</h2>
-<p>请先拔掉外置 U 盘。检测会重新枚举 USB，约需 35 秒。根据实际写保护和磁盘布局开放操作。</p>
+<p>请先拔掉外置 U 盘。检测会重新枚举 USB，冷启动枚举最长等待约 75 秒。根据实际写保护和磁盘布局开放操作。</p>
 <button id="scan" class="secondary">检测虚拟 U 盘</button>
 </article>
 <div id="disks" hidden>
@@ -73,6 +80,16 @@
 <p class="warning">只有一份引导器。写入期间断电可能导致整机无法启动，届时网页恢复也将不可用。</p>
 <label>Air 5 专用包 · air5-uboot.bin<input type="file" id="loader" accept=".bin"></label>
 <button id="update" class="danger">校验并更新 U-Boot</button>
+</article>
+</section>
+<section id="logs" hidden>
+<article>
+<h2>U-Boot 运行日志</h2>
+<p>保留本次 U-Boot 最近 32 KiB 输出。内核接管后网页停止，重启前请下载保存。</p>
+<button id="refresh">刷新日志</button>
+<button id="downloadLog" class="secondary">下载日志</button>
+<pre id="console" tabindex="0">等待读取…</pre>
+<p id="logStatus" role="status"></p>
 </article>
 </section>
 <aside role="status" aria-live="polite"><div id="message">就绪</div><progress hidden max="100"></progress><div id="receipt"></div></aside>

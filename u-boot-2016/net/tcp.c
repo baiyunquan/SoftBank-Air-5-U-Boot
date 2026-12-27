@@ -1153,6 +1153,17 @@ void *tcp_conn_set_pdata(const void *conn, void *pdata)
 	return prev_pdata;
 }
 
+/* A synchronous storage handler can block the network loop for seconds. */
+void tcp_ack_now(const void *conn)
+{
+	struct tcp_conn *c = (struct tcp_conn *)conn;
+
+	if (c && c->status == ESTABLISHED && c->ack_flag) {
+		c->ack_flag = 0;
+		tcp_send_packet(c, TCP_ACK, c->local_seq, c->peer_seq, NULL, 0);
+	}
+}
+
 int tcp_send_data(const void *conn, const void *data, u32 size)
 {
 	struct tcp_conn *c = (struct tcp_conn *)conn;

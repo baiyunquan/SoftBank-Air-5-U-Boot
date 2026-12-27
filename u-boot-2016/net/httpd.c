@@ -633,6 +633,9 @@ static int httpd_handle_request(struct httpd_instance *inst,
 		req->form.values[0].size = pdata->payload_size;
 	}
 
+	if (!strncmp(req->urih->uri, "/air5/", 6))
+		tcp_ack_now(cbd->conn);
+
 	/* call uri handler */
 	assert((size_t)req->urih->cb > CONFIG_SYS_SDRAM_BASE);
 	req->urih->cb(HTTP_CB_NEW, req, &pdata->response);
@@ -703,6 +706,10 @@ static void httpd_tx(struct httpd_instance *inst, struct tcp_cb_data *cbd)
 
 			pdata->resp_std_cnt = 1;
 		} else {
+			/* The peer has ACKed the body. A new chunk can arrive
+			 * before the previous connection completes its FIN exchange. */
+			if (req->urih && !strcmp(req->urih->uri, "/air5/data.img"))
+				req->urih->cb(HTTP_CB_RESPONDING, req, resp);
 			tcp_close_conn(cbd->conn, 0);
 			pdata->status = HTTPD_S_CLOSING;
 		}

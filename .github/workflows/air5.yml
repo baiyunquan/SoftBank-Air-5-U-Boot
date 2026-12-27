@@ -34,6 +34,8 @@ jobs:
         run: |
           set -eo pipefail
           ./tests/verify.sh 2>&1 | tee bin/verify.log
+          sudo apt-get install -y qemu-user-static
+          ./tests/qemu.sh 2>&1 | tee bin/qemu.log
       - name: Mark unvalidated output
         if: always() && steps.verify.outcome != 'success'
         run: |

@@ -30,7 +30,7 @@
 
 DECLARE_GLOBAL_DATA_PTR;
 
-#define SYSLOG_POLL_MAX	8192
+/* A snapshot leaves the console available to subsequent readers. */
 
 static void handle_response_message(struct httpd_response *response,
     int code, const char *data, int data_size)
@@ -48,7 +48,8 @@ static void syslog_poll_handler(enum httpd_uri_handler_status status,
 		struct httpd_response *response)
 {
 	char *buf = NULL;
-	int avail, want, got;
+	int want, got;
+	struct membuff snapshot;
 
 	if (status == HTTP_CB_CLOSED && response->session_data) {
 		free(response->session_data);
@@ -71,8 +72,12 @@ static void syslog_poll_handler(enum httpd_uri_handler_status status,
 		return;
 	}
 
-	avail = membuff_avail((struct membuff *)&gd->console_out);
-	want = min_t(int, avail, SYSLOG_POLL_MAX);
+	snapshot = gd->console_out;
+	want = membuff_avail(&snapshot);
+	if (!want) {
+		handle_response_message(response, 200, "(empty)\n", -1);
+		return;
+	}
 
 	buf = malloc(want + 1);
 	if (!buf) {
@@ -80,7 +85,7 @@ static void syslog_poll_handler(enum httpd_uri_handler_status status,
 		return;
 	}
 
-	got = membuff_get((struct membuff *)&gd->console_out, buf, want);
+	got = membuff_get(&snapshot, buf, want);
 	buf[got] = '\0';
 
     handle_response_message(response, 200, buf, got);

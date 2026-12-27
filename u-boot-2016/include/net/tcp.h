@@ -57,6 +57,9 @@ void *tcp_conn_set_pdata(const void *conn, void *pdata);
  */
 int tcp_send_data(const void *conn, const void *data, uint32_t size);
 
+/* Acknowledge a complete request before a blocking operation. */
+void tcp_ack_now(const void *conn);
+
 /* Close a connection */
 int tcp_close_conn(const void *conn, int rst);
 

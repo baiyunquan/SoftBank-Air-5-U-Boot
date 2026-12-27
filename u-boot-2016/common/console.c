@@ -472,6 +472,24 @@ static inline void pre_console_puts(const char *s) {}
 static inline void print_pre_console_buffer(int flushpoint) {}
 #endif
 
+#if defined(CONFIG_TARGET_IPQ807X_OPPO_CKB01) && defined(CONFIG_CONSOLE_RECORD)
+static void air5_record(const char *s, int len)
+{
+	struct membuff *mb = (struct membuff *)&gd->console_out;
+	int capacity = membuff_size(mb) - 1;
+	int discard;
+
+	if (len > capacity) {
+		s += len - capacity;
+		len = capacity;
+	}
+	discard = membuff_avail(mb) + len - capacity;
+	if (discard > 0)
+		mb->tail = mb->start + (mb->tail - mb->start + discard) % (capacity + 1);
+	membuff_put(mb, s, len);
+}
+#endif
+
 void putc(const char c)
 {
 #ifdef CONFIG_SANDBOX
@@ -490,7 +508,11 @@ void putc(const char c)
 #endif
 #ifdef CONFIG_CONSOLE_RECORD
 	if (gd && (gd->flags & GD_FLG_RECORD) && gd->console_out.start)
+#ifdef CONFIG_TARGET_IPQ807X_OPPO_CKB01
+		air5_record(&c, 1);
+#else
 		membuff_putbyte((struct membuff *)&gd->console_out, c);
+#endif
 #endif
 #ifdef CONFIG_CALL_FUNC_CAPTURE
 	if (gd && (gd->flags & GD_FLG_CAPTURE))
@@ -541,7 +563,11 @@ void puts(const char *s)
 #endif
 #ifdef CONFIG_CONSOLE_RECORD
 	if (gd && (gd->flags & GD_FLG_RECORD) && gd->console_out.start)
+#ifdef CONFIG_TARGET_IPQ807X_OPPO_CKB01
+		air5_record(s, strlen(s));
+#else
 		membuff_put((struct membuff *)&gd->console_out, s, strlen(s));
+#endif
 #endif
 #ifdef CONFIG_CALL_FUNC_CAPTURE
 	if (gd && (gd->flags & GD_FLG_CAPTURE))

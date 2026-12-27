@@ -5,7 +5,7 @@ const all = selector => document.querySelectorAll(selector);
 const meter = document.querySelector('progress');
 const statusBox = document.querySelector('aside');
 const saved = new Set();
-let capacity = 0;
+let capacity = 0, dataBytes = 0;
 let busy = false;
 const errors = {
   busy: '正在执行其他操作，请稍后重试。',
@@ -17,6 +17,8 @@ const errors = {
   write: '系统盘写入、同步或读回失败。保留备份并检查串口。',
   stock: '原厂盘写保护、FAT 布局或 FIT 校验不通过，未写入。',
   checksum: '镜像 SHA-256 不一致，未写入。',
+  internal: '内置盘启动失败，请查看运行日志中的 GPIO、LUN0 和 FIT 检查结果。',
+  session: '备份会话已失效，请重新检测并备份。',
   external: '未从外置 U 盘第一个 FAT 分区读取到有效的 Air 5 FIT。',
   fit: 'FIT、内核地址、校验值或设备树不匹配。',
   gadget: '未找到可识别的内置启动盘。请拔掉外盘，冷启动后重试。',
@@ -32,6 +34,7 @@ function size(n) { return (n / 1048576) + ' MiB'; }
 all('nav button').forEach(button => button.onclick = () => {
   all('nav button').forEach(b => b.setAttribute('aria-pressed', b === button));
   all('section').forEach(s => s.hidden = s.id !== button.dataset.tab);
+  if (button.dataset.tab === 'logs') readLog();
 });
 
 function request(op, body, title, done, sha) {
@@ -43,8 +46,7 @@ function request(op, body, title, done, sha) {
   xhr.responseType = download ? 'blob' : 'json';
   if (body) xhr.setRequestHeader('X-Air5-Action', path);
   if (sha) xhr.setRequestHeader('X-Air5-SHA256', sha);
-  busy = true;
-  all('button,input').forEach(b => b.disabled = true);
+  setBusy(true);
   message(title);
   meter.hidden = false;
   meter.removeAttribute('value');
@@ -64,11 +66,11 @@ function request(op, body, title, done, sha) {
     }
     done(result, xhr.getResponseHeader('X-Air5-SHA256'));
   };
-  xhr.onerror = () => message('连接中断，结果未知。请检查串口，写入期间不要断电。', true);
+  xhr.onerror = () => message(['restore', 'update', 'stock'].includes(op)
+    ? '写入结果未知。不要断电，请查看运行日志和串口。'
+    : '连接中断，请检查网线并查看运行日志。', true);
   xhr.onloadend = () => {
-    meter.hidden = true;
-    busy = false;
-    all('button,input').forEach(b => b.disabled = false);
+    setBusy(false);
   };
   xhr.send(body || null);
 }
@@ -79,6 +81,11 @@ byId('ram').onclick = () => {
   if (!file || !file.size || file.size > 40 * 1048576) return message('请选择不超过 40 MiB 的 ITB。', true);
   request('ram', file, '正在上传并校验 FIT…', booted);
 };
+byId('check').onclick = () => request('check', '1', '正在读取内置启动盘并检查 FIT…', () => {
+  message('LUN0 的 FIT 校验通过，未启动。可在运行日志中查看枚举与 LUN1 状态。');
+  document.querySelector('[data-tab="logs"]').click();
+});
+byId('internal').onclick = () => request('internal', '1', '正在等待 SDX55 虚拟盘，读取并校验 LUN0…', booted);
 byId('external').onclick = () => request('external', '1', '正在读取外置 U 盘…', booted);
 byId('scan').onclick = () => {
   byId('disks').hidden = true;
@@ -94,26 +101,108 @@ byId('scan').onclick = () => {
     byId('data').hidden = !info.data;
     byId('upgrade').hidden = !info.write;
     byId('policy').textContent = info.write ? 'LUN1 · AIR5ROOT，可备份和写入。' : 'LUN1 未通过写入条件检查，仅可备份。';
+    dataBytes = info.data;
     capacity = info.write ? info.data : 0;
     byId('disks').hidden = false;
     message('检测完成');
   });
 };
 
+function setBusy(value) {
+  busy = value;
+  meter.hidden = !value;
+  all('section:not(#logs) button, section:not(#logs) input').forEach(b => b.disabled = value);
+}
+
+function saveFile(name, file) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+let readingLog = false;
+async function readLog() {
+  if (readingLog) return;
+  readingLog = true;
+  const box = byId('console');
+  byId('logStatus').textContent = '正在读取…';
+  try {
+    const res = await fetch('/syslog/poll', {cache: 'no-store'});
+    if (!res.ok) throw Error();
+    const tail = box.scrollHeight - box.scrollTop - box.clientHeight < 16;
+    box.textContent = await res.text();
+    if (tail) box.scrollTop = box.scrollHeight;
+    byId('logStatus').textContent = '上次刷新 ' + new Date().toLocaleTimeString();
+  } catch {
+    byId('logStatus').textContent = '无法读取，已保留上次日志。';
+  } finally { readingLog = false; }
+}
+byId('refresh').onclick = readLog;
+byId('downloadLog').onclick = () => saveFile('air5-uboot.log',
+  new Blob([byId('console').textContent], {type:'text/plain;charset=utf-8'}));
+setInterval(() => { if (!byId('logs').hidden && !document.hidden) readLog(); }, 3000);
+
+function saveBackup(name, file, sha) {
+  if (!file.size || !/^[a-f0-9]{64}$/i.test(sha))
+    return message('备份缺少有效数据或摘要。', true);
+  saveFile('air5-' + name, file);
+  saved.add(name);
+  message('备份已传至浏览器。请确认文件保存完成并核对摘要。');
+  byId('receipt').textContent = 'air5-' + name + ' · SHA-256\n' + sha;
+}
+
+async function backupData() {
+  if (busy) return;
+  setBusy(true);
+  const parts = [];
+  let pos = 0, sha;
+  meter.value = 0;
+  statusBox.scrollIntoView({block:'nearest'});
+  message('正在连接内置系统盘…');
+  try {
+    const res = await fetch('/air5/backup', {method:'POST', body:'1',
+      headers:{'X-Air5-Action':'/air5/backup'}});
+    const meta = await res.json();
+    if (!res.ok || !meta.ok) throw Error(errors[meta.error] || errors.read);
+    if (meta.bytes !== dataBytes || !Number.isInteger(meta.id) || meta.chunk !== 2097152)
+      throw Error('盘容量或分段参数发生变化，请重新检测。');
+    while (pos < meta.bytes) {
+      const expected = Math.min(meta.chunk, meta.bytes - pos);
+      for (let attempt = 0; ; attempt++) {
+        message('正在备份系统盘 · ' + size(pos) + ' / ' + size(meta.bytes) +
+          (attempt ? ' · 重试 ' + attempt : ''));
+        try {
+          const response = await fetch('/air5/data.img', {cache:'no-store',
+            headers:{'X-Air5-Session':String(meta.id), 'X-Air5-Offset':String(pos)},
+            signal:AbortSignal.timeout(45000)});
+          if (!response.ok) throw Error(errors[(await response.json()).error] || errors.read);
+          const part = await response.blob();
+          if (part.size !== expected) throw Error('分段长度不符');
+          sha = response.headers.get('X-Air5-SHA256');
+          parts.push(part);
+          break;
+        } catch (err) {
+          if (attempt >= 3 || err.message === errors.session || err.message === errors.read) throw err;
+          await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+        }
+      }
+      pos += expected;
+      meter.value = 100 * pos / meta.bytes;
+    }
+    saveBackup('data.img', new Blob(parts, {type:'application/octet-stream'}), sha);
+  } catch (err) {
+    message('系统盘备份中止于 ' + size(pos) + '。' + err.message + ' 请查看运行日志。', true);
+  } finally { setBusy(false); }
+}
+
 all('[data-save]').forEach(button => button.onclick = () => {
   const name = button.dataset.save;
-  request(name, null, '正在读取并下载备份…', (file, sha) => {
-    if (!file.size || !sha || (name === 'data.img' && capacity && file.size !== capacity))
-      return message('备份数据不完整。', true);
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(file);
-    link.download = 'air5-' + name;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    saved.add(name);
-    message('备份已传至浏览器。请确认文件保存完成并核对摘要。');
-    byId('receipt').textContent = link.download + ' · SHA-256\n' + sha;
-  });
+  saved.delete(name);
+  byId('receipt').textContent = '';
+  if (name === 'data.img') return backupData();
+  request(name, null, '正在读取并下载备份…', (file, sha) => saveBackup(name, file, sha));
 });
 
 byId('stock').onclick = () => {

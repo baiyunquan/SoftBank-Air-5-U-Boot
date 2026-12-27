@@ -26,9 +26,10 @@ assert len(p) == 655360 and p.startswith(raw)
 assert p[-32:] == hashlib.sha256(p[:-32]).digest()
 assert p[-32:] != hashlib.sha256(p[1:-32]).digest()
 assert b'bootipq_usb\0' in raw
-for route in ('ram', 'external', 'scan', 'ipq.itb', 'boot.bin', 'data.img',
+for route in ('ram', 'external', 'internal', 'check', 'backup', 'scan', 'ipq.itb', 'boot.bin', 'data.img',
               'restore', 'stock', 'appsbl.bin', 'update'):
     assert b'/air5/' + route.encode() + b'\0' in raw, route
+assert b'/syslog/poll\0' in raw
 for old in (b'/upload', b'/result', b'/webterm.html', b'/env.html', b'/art.html'):
     assert old + b'\0' not in raw, old
 src = Path('u-boot-2016/failsafe/httpd-fsdata.c').read_text()

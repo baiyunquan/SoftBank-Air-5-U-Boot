@@ -139,7 +139,9 @@ void air5_boot_prepared(void)
 	inputs();
 	udelay(300);
 	output(5, 1);
+	printf("Air 5: bootm 0x44000000 source=%s\n", boot_source ?: "ram");
 	run_command("bootm 0x44000000", 0);
+	puts("Air 5: bootm returned\n");
 	line[original] = 0;
 	setenv("bootargs", *line ? line : NULL);
 	boot_source = NULL;
@@ -153,6 +155,7 @@ int air5_prepare_external(void)
 
 	if (!name || !*name)
 		name = FIT_NAME;
+	puts("Air 5: probing external FAT partition 1\n");
 	usb_stop();
 	inputs();
 	output(4, 1);
@@ -186,9 +189,19 @@ static int find_gadget(struct gadget *g)
 	inputs();
 	output(12, 0);
 	start = get_timer(0);
-	while ((readl(GPIO_IN_OUT_ADDR(6)) & 1) && get_timer(start) < 10000)
+	printf("Air 5: SDX55 request GPIO12=0, GPIO6=%u GPIO44=%u\n",
+	       readl(GPIO_IN_OUT_ADDR(6)) & 1, readl(GPIO_IN_OUT_ADDR(44)) & 1);
+	/* The modem boots independently. Don't repeatedly reset the bus while
+	 * it is switching from debug USB to mass storage. */
+	while ((readl(GPIO_IN_OUT_ADDR(6)) & 1) && get_timer(start) < 45000) {
+		if (ctrlc())
+			return -1;
 		mdelay(101);
+	}
 	do {
+		printf("Air 5: enumerate at +%lu ms, GPIO6=%u GPIO44=%u\n",
+		       get_timer(start), readl(GPIO_IN_OUT_ADDR(6)) & 1,
+		       readl(GPIO_IN_OUT_ADDR(44)) & 1);
 		memset(g, 0, sizeof(*g));
 		if (!usb_init()) {
 			for (i = 0; i < usb_max_dev_avail(); i++) {
@@ -211,8 +224,9 @@ static int find_gadget(struct gadget *g)
 				return 0;
 		}
 		usb_stop();
-		mdelay(1000);
-	} while (get_timer(start) < 35000 && !ctrlc());
+		mdelay(2500);
+	} while (get_timer(start) < 75000 && !ctrlc());
+	puts("Air 5: internal storage unavailable\n");
 	return -1;
 }
 
@@ -274,30 +288,44 @@ static int transfer(block_dev_desc_t *d, enum operation op)
 		count = min_t(ulong, STEP, d->lba - pos);
 		buf = (u8 *)AIR5_BUF + pos * 512;
 		if (op != BACKUP) {
-			if (d->block_write(d->dev, pos, count, buf) != count)
+			if (d->block_write(d->dev, pos, count, buf) != count) {
+				printf("Air 5: LUN%d write failed at LBA %lu\n", d->lun, pos);
 				return -1;
+			}
 		} else if (d->block_read(d->dev, pos, count, buf) != count) {
+			printf("Air 5: LUN%d read failed at LBA %lu\n", d->lun, pos);
 			return -1;
 		}
 	}
 	if (op == BACKUP)
 		return 0;
-	if (air5_scsi(d, true))
+	if (air5_scsi(d, true)) {
+		printf("Air 5: LUN%d sync failed\n", d->lun);
 		return -1;
+	}
 	for (pos = 0; pos < d->lba; pos += count) {
 		count = min_t(ulong, STEP, d->lba - pos);
 		buf = (u8 *)AIR5_BUF + pos * 512;
 		if (d->block_read(d->dev, pos, count, (void *)AIR5_FIT) != count ||
-		    memcmp(buf, (void *)AIR5_FIT, count * 512))
+		    memcmp(buf, (void *)AIR5_FIT, count * 512)) {
+			printf("Air 5: LUN%d verify failed at LBA %lu\n", d->lun, pos);
 			return -1;
+		}
 	}
+	printf("Air 5: LUN%d readback verified\n", d->lun);
 	return 0;
+}
+
+block_dev_desc_t *air5_data_disk(void)
+{
+	struct gadget g;
+
+	return find_gadget(&g) ? NULL : g.data;
 }
 
 int air5_read_virtual(const char *name, size_t *bytes)
 {
 	struct gadget g;
-	block_dev_desc_t *d;
 
 	if (find_gadget(&g))
 		return -1;
@@ -308,11 +336,10 @@ int air5_read_virtual(const char *name, size_t *bytes)
 		memcpy((void *)AIR5_BUF, (void *)AIR5_FIT, *bytes);
 		return 0;
 	}
-	d = !strcmp(name, "boot.bin") ? g.boot : g.data;
-	if (!d)
+	if (strcmp(name, "boot.bin"))
 		return -1;
-	*bytes = d->lba * 512;
-	return transfer(d, BACKUP);
+	*bytes = g.boot->lba * 512;
+	return transfer(g.boot, BACKUP);
 }
 
 int air5_restore(size_t bytes)
@@ -351,20 +378,40 @@ int air5_stock(size_t bytes)
 	return 0;
 }
 
-static int do_air5(cmd_tbl_t *cmd, int flag, int argc, char *const argv[])
+int air5_prepare_internal(bool boot)
 {
 	struct gadget g;
 	size_t bytes;
+	int attempt;
 
+	for (attempt = 0; attempt < 2; attempt++) {
+		if (find_gadget(&g))
+			return -1;
+		if (read_fit(g.boot, 0, FIT_NAME, &bytes)) {
+			puts("Air 5: LUN0 FAT read failed\n");
+		} else if (!air5_fit_ok(bytes)) {
+			printf("Air 5: LUN0 FIT rejected (%zu bytes)\n", bytes);
+		} else {
+			printf("Air 5: LUN0 FIT verified (%zu bytes), LUN1 %s\n",
+			       bytes, g.data ? "present" : "absent");
+			boot_source = boot ? "internal" : NULL;
+			return 0;
+		}
+		if (!attempt)
+			mdelay(2000);
+	}
+	return -1;
+}
+
+static int do_air5(cmd_tbl_t *cmd, int flag, int argc, char *const argv[])
+{
 	if (!air5_board())
 		return CMD_RET_FAILURE;
 	if (!air5_prepare_external())
 		air5_boot_prepared();
-	if (!find_gadget(&g) && !read_fit(g.boot, 0, FIT_NAME, &bytes) &&
-	    air5_fit_ok(bytes)) {
-		boot_source = "internal";
+	puts("Air 5: falling back to SDX55 LUN0\n");
+	if (!air5_prepare_internal(true))
 		air5_boot_prepared();
-	}
 	puts("Air 5: no bootable FIT, entering recovery\n");
 	return CMD_RET_FAILURE;
 }

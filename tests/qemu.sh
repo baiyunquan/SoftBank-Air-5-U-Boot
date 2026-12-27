@@ -22,6 +22,20 @@ read -ra flags <<< "$(head -1 fs/fat/.fat.o.cmd | sed -E 's/^.*:= //;s/ -Wp,[^ ]
 arm-openwrt-linux-gcc -static -Wl,--gc-sections,--section-start=.body=0x4c000000 \
     -o "$tmp/http" "$tmp/http.o" lib/{ctype,strto}.o
 qemu-arm-static "$tmp/http"
+"${flags[@]}" -c -o "$tmp/backup.o" ../tests/backup.c
+arm-openwrt-linux-gcc -static -Wl,--gc-sections,--section-start=.stage=0x44000000 \
+    -o "$tmp/backup" "$tmp/backup.o" failsafe/modules/air5_backup.o lib/{sha256,ctype,strto}.o
+if [ -n "${AIR5_LUN1:-}" ]; then
+    qemu-arm-static "$tmp/backup" "$AIR5_LUN1" 3>"$tmp/backup.img" | tee "$tmp/result"
+    cmp "$AIR5_LUN1" "$tmp/backup.img"
+    expected=$(sha256sum "$tmp/backup.img" | cut -d' ' -f1)
+else
+    qemu-arm-static "$tmp/backup" | tee "$tmp/result"
+    expected=$(python3 -c 'import hashlib; h=hashlib.sha256()
+for i in range(70): h.update(bytes([i]) * 2097152)
+print(h.hexdigest())')
+fi
+grep -Fx "backup_sha=$expected" "$tmp/result"
 [ -n "$stock" ] || exit 0
 "${flags[@]}" -c -o "$tmp/probe.o" ../tests/probe.c
 arm-openwrt-linux-gcc -static -Wl,--gc-sections,--section-start=.stage=0x44000000 \

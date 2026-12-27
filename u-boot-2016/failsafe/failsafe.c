@@ -46,6 +46,7 @@ typedef void (*register_uri_handlers_func_t)(struct httpd_instance *inst);
 
 register_uri_handlers_func_t register_uri_handlers_funcs[] = {
 	index_register_uri_handlers,
+	syslog_register_uri_handlers,
 	air5_register_uri_handlers,
 };
 

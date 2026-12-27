@@ -95,13 +95,27 @@ static const char *action(struct httpd_request *req, struct httpd_response *resp
 		return "busy";
 	if (!air5_board())
 		return "board";
+	if (req->method == HTTP_GET && !strcmp(op, "data.img")) {
+		ret = air5_backup_chunk(httpd_find_header("X-Air5-Session"),
+					httpd_find_header("X-Air5-Offset"), &n,
+					&resp->info.digest);
+		if (ret)
+			return ret == -2 ? "read" : "session";
+		resp->data = (void *)AIR5_FIT;
+		resp->size = n;
+		resp->info.content_type = "application/octet-stream";
+		r->owns_buffer = air5_transfer_busy = true;
+		return NULL;
+	}
+	/* Other operations can re-enumerate USB or overwrite the cached chunk. */
+	air5_backup_cancel();
+	printf("Air 5 [%lu ms]: %s\n", get_timer(0), op);
 	if (req->method == HTTP_GET) {
 		if (!strcmp(op, "appsbl.bin")) {
 			n = AIR5_APPSBL_SIZE;
 			if (appsbl(false, n))
 				return "spi";
-		} else if (!strcmp(op, "ipq.itb") || !strcmp(op, "boot.bin") ||
-			   !strcmp(op, "data.img")) {
+		} else if (!strcmp(op, "ipq.itb") || !strcmp(op, "boot.bin")) {
 			if (air5_read_virtual(op, &n))
 				return "read";
 		} else {
@@ -116,7 +130,10 @@ static const char *action(struct httpd_request *req, struct httpd_response *resp
 		return NULL;
 	}
 
-	if (!strcmp(op, "scan")) {
+	if (!strcmp(op, "backup")) {
+		if (air5_backup_open(r->json, sizeof(r->json)))
+			return "gadget";
+	} else if (!strcmp(op, "scan")) {
 		if (air5_scan(r->json, sizeof(r->json)))
 			return "gadget";
 	} else if (!strcmp(op, "ram")) {
@@ -126,6 +143,12 @@ static const char *action(struct httpd_request *req, struct httpd_response *resp
 		if (!air5_fit_ok(n))
 			return "fit";
 		r->boot = true;
+	} else if (!strcmp(op, "internal") || !strcmp(op, "check")) {
+		bool boot = !strcmp(op, "internal");
+
+		if (air5_prepare_internal(boot))
+			return "internal";
+		r->boot = boot;
 	} else if (!strcmp(op, "external")) {
 		if (air5_prepare_external())
 			return "external";
@@ -162,6 +185,10 @@ static void handler(enum httpd_uri_handler_status status,
 	struct reply *r = resp->session_data;
 	const char *error;
 
+	if (status == HTTP_CB_RESPONDING && r && r->owns_buffer) {
+		r->owns_buffer = air5_transfer_busy = false;
+		return;
+	}
 	if (status == HTTP_CB_CLOSED && r) {
 		if (r->owns_buffer)
 			air5_transfer_busy = false;
@@ -184,7 +211,9 @@ static void handler(enum httpd_uri_handler_status status,
 	strcpy(r->json, "{\"ok\":true}");
 	error = action(req, resp, r);
 	if (error) {
-		resp->info.code = 400;
+		printf("Air 5 [%lu ms]: %s failed (%s)\n", get_timer(0),
+		       req->urih->uri, error);
+		resp->info.code = !strcmp(error, "busy") ? 503 : 400;
 		snprintf(r->json, sizeof(r->json), "{\"ok\":false,\"error\":\"%s\"}", error);
 	}
 	if (!resp->data) {
@@ -196,12 +225,14 @@ static void handler(enum httpd_uri_handler_status status,
 void air5_register_uri_handlers(struct httpd_instance *inst)
 {
 	static const char *const paths[] = {
+		"/air5/internal", "/air5/check", "/air5/backup",
 		"/air5/ram", "/air5/external", "/air5/scan", "/air5/ipq.itb",
 		"/air5/boot.bin", "/air5/data.img", "/air5/restore",
 		"/air5/appsbl.bin", "/air5/update", "/air5/stock"
 	};
 	int i;
 
+	air5_backup_cancel();
 	air5_transfer_busy = false;
 	for (i = 0; i < ARRAY_SIZE(paths); i++)
 		httpd_register_uri_handler(inst, paths[i], handler, NULL);

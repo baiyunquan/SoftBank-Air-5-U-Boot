@@ -38,3 +38,7 @@ aside.error{color:#8a241d;background:#fff1eb;border-color:#f0cec6}
 progress{width:100%;accent-color:var(--teal)}
 footer{color:var(--muted);padding:10px 0 36px}
 @media(max-width:520px){header div,main{padding-inline:15px}main{padding-top:24px}header span,footer span{display:none}article{padding:17px}nav{gap:0;justify-content:space-between}nav button{font-size:14px}h1{font-size:27px}}
+#console{margin:16px 0 0;background:#12273a;color:#d5f3eb;font:13px/1.6 ui-monospace,monospace;padding:16px;max-height:54vh;min-height:10em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border-radius:8px}
+#logStatus{font-size:13px}
+nav{flex-wrap:wrap}
+@media(max-width:400px){nav{gap:0 10px}nav button{font-size:13px}}
