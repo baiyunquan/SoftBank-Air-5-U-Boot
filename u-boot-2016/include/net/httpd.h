@@ -41,6 +41,7 @@ enum httpd_uri_handler_status {
 };
 
 struct httpd_request {
+	char sha256[65];
 	enum httpd_request_method method;
 	const struct httpd_uri_handler *urih;
 	struct httpd_form_values form;
@@ -53,6 +54,7 @@ enum httpd_response_status {
 };
 
 struct http_response_info {
+	const char *digest;
 	u32 code;
 	const char *content_type;
 	int content_length;

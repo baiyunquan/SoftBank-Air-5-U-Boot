@@ -62,119 +62,17 @@
     leds {
 		compatible = "gpio-leds";
 
-        led_4g_red {
-			label = "power_led";
-            gpio = <42>;
-            func = <0>;
-            out = <GPIO_OUT_HIGH>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_NO_PULL>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_5g_blue {
+		status {
 			label = "blink_led";
-            gpio = <18>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_NO_PULL>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_4g_green {
-			label = "system_led";
-            gpio = <43>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_NO_PULL>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_wifi {
-            gpio = <3>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_PULL_DOWN>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_sim_red {
-            gpio = <11>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_PULL_DOWN>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_sim_green {
-            gpio = <14>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_PULL_DOWN>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_sim_state {
-            gpio = <16>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_PULL_DOWN>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_rf_red {
-            gpio = <51>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_PULL_DOWN>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_rf_blue_1 {
-            gpio = <0>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_PULL_DOWN>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_rf_blue_2 {
-            gpio = <19>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_PULL_DOWN>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-
-        led_rf_blue_3 {
-            gpio = <20>;
-            func = <0>;
-            out = <GPIO_OUT_LOW>;
-            drvstr = <GPIO_2MA>;
-            pull = <GPIO_PULL_DOWN>;
-            oe = <GPIO_OE_ENABLE>;
-            active_level = <GPIO_ACTIVE_HIGH>;
-        };
-    };
+			gpio = <16>;
+			func = <0>;
+			out = <GPIO_OUT_LOW>;
+			drvstr = <GPIO_2MA>;
+			pull = <GPIO_NO_PULL>;
+			oe = <GPIO_OE_ENABLE>;
+			active_level = <GPIO_ACTIVE_HIGH>;
+		};
+	};
 
 	gpio-export {
 		rj45_leds {

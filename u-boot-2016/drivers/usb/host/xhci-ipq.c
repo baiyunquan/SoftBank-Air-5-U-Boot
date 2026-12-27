@@ -37,7 +37,7 @@ struct ipq_xhci_platdata {
 };
 
 struct ipq_xhci {
-	struct ipq_xhci_platdata usb_plat;
+	/* xhci_register() casts dev_get_priv() directly to xhci_ctrl. */
 	struct xhci_ctrl ctrl;
 	struct udevice* dev;
 	struct xhci_hccr *hcd;

@@ -1,0 +1,59 @@
+name: SoftBank Air 5 U-Boot
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ckb01:
+    name: OPPO CKB01 · IPQ8072A
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc bison flex gawk device-tree-compiler libssl-dev libio-compress-perl
+      - name: Compile Air 5 U-Boot
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p bin
+          ./build.sh 2>&1 | tee bin/build.log
+      - name: Verify Air 5 artifacts (advisory)
+        id: verify
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -eo pipefail
+          ./tests/verify.sh 2>&1 | tee bin/verify.log
+      - name: Mark unvalidated output
+        if: always() && steps.verify.outcome != 'success'
+        run: |
+          mkdir -p bin
+          echo 'Verification incomplete. Do not flash.' > bin/UNVERIFIED.txt
+          echo '::warning::Verification incomplete. Retaining available binaries and logs.'
+      - name: Upload Air 5 U-Boot and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: air5-ckb01-uboot
+          if-no-files-found: warn
+          path: |
+            bin/*.bin
+            bin/*.mbn
+            bin/SHA256SUMS
+            bin/*.map
+            bin/*.log
+            bin/*.txt
+            u-boot-2016/u-boot.mbn
+            u-boot-2016/u-boot.bin
+            u-boot-2016/.config
+          include-hidden-files: true

@@ -45,6 +45,7 @@
 #include <dm/device-internal.h>
 
 #include <part.h>
+#include <air5.h>
 #include <usb.h>
 
 #undef BBB_COMDAT_TRACE
@@ -106,7 +107,7 @@ struct us_data {
  */
 #define USB_MAX_XFER_BLK	65535
 #else
-#define USB_MAX_XFER_BLK	20
+#define USB_MAX_XFER_BLK	128
 #endif
 
 static struct us_data usb_stor[USB_MAX_STOR_DEV];
@@ -162,7 +163,7 @@ int usb_stor_info(void)
 	return 1;
 }
 
-static unsigned int usb_get_max_lun(struct us_data *us)
+static int usb_get_max_lun(struct us_data *us)
 {
 	int len;
 	ALLOC_CACHE_ALIGN_BUFFER(unsigned char, result, 1);
@@ -173,14 +174,15 @@ static unsigned int usb_get_max_lun(struct us_data *us)
 			      0, us->ifnum,
 			      result, sizeof(char),
 			      USB_CNTL_TIMEOUT * 5);
-	debug("Get Max LUN -> len = %i, result = %i\n", len, (int) *result);
-	return (len > 0) ? *result : 0;
+	return len == 1 ? *result : -1;
 }
 
 static int usb_stor_probe_device(struct usb_device *dev)
 {
 	if (dev == NULL)
 		return -ENOENT; /* no more devices available */
+	if (usb_max_devs >= USB_MAX_STOR_DEV)
+		return -ENOSPC;
 
 	debug("\n\nProbing for storage\n");
 	if (usb_storage_probe(dev, 0, &usb_stor[usb_max_devs])) {
@@ -190,6 +192,9 @@ static int usb_stor_probe_device(struct usb_device *dev)
 		int lun, max_lun, start = usb_max_devs;
 
 		max_lun = usb_get_max_lun(&usb_stor[usb_max_devs]);
+		/* A stalled GET_MAX_LUN permits reads from LUN0 only. */
+		if (max_lun < 0)
+			max_lun = 0;
 		for (lun = 0;
 			lun <= max_lun && usb_max_devs < USB_MAX_STOR_DEV;
 			lun++) {
@@ -756,6 +761,9 @@ again:
 		debug("=PHASE\n");
 		usb_stor_BBB_reset(us);
 		return USB_STOR_TRANSPORT_FAILED;
+	} else if (pipe && (srb->cmd[0] == SCSI_READ10 ||
+			    srb->cmd[0] == SCSI_WRITE10 || srb->cmd[0] == 0x1a)) {
+		return USB_STOR_TRANSPORT_FAILED;
 	} else if (data_actlen > srb->datalen) {
 		debug("transferred %dB instead of %ldB\n",
 		      data_actlen, srb->datalen);
@@ -1086,6 +1094,7 @@ retry_it:
 			blkcnt -= blks;
 			break;
 		}
+		ss->flags |= USB_READY;
 		start += smallblks;
 		blks -= smallblks;
 		buf_addr += srb->datalen;
@@ -1157,6 +1166,7 @@ retry_it:
 			blkcnt -= blks;
 			break;
 		}
+		ss->flags |= USB_READY;
 		start += smallblks;
 		blks -= smallblks;
 		buf_addr += srb->datalen;
@@ -1426,3 +1436,52 @@ static const struct usb_device_id mass_storage_id_table[] = {
 U_BOOT_USB_DEVICE(usb_mass_storage, mass_storage_id_table);
 
 #endif
+
+/* Air 5: read the SCSI write-protect bit or flush the gadget backing file.
+ * Return -1 on an unsupported command; never infer writability from capacity.
+ */
+int air5_max_lun(block_dev_desc_t *disk)
+{
+	struct usb_device *dev = disk->priv;
+	struct us_data *ss = dev->privptr;
+	int ret;
+
+	if (!ss || ss->pusb_dev != dev)
+		return -1;
+	usb_disable_asynch(1);
+	ret = usb_get_max_lun(ss);
+	usb_disable_asynch(0);
+	return ret;
+}
+
+int air5_scsi(block_dev_desc_t *disk, bool flush)
+{
+	struct usb_device *dev = disk->priv;
+	struct us_data *ss = dev->privptr;
+	ccb *srb = &usb_ccb;
+	ALLOC_CACHE_ALIGN_BUFFER(u8, buf, 64);
+	int ret;
+
+	if (!ss || ss->pusb_dev != dev || disk->lun > 1)
+		return -1;
+	memset(buf, 0, 64);
+	memset(srb, 0, sizeof(*srb));
+	srb->lun = disk->lun;
+	srb->pdata = buf;
+	if (flush) {
+		srb->cmd[0] = 0x35; /* SYNCHRONIZE CACHE (10) */
+		srb->cmdlen = 10;
+	} else {
+		srb->cmd[0] = 0x1a; /* MODE SENSE (6), all pages */
+		srb->cmd[2] = 0x3f;
+		srb->cmd[4] = 16;
+		srb->cmdlen = 6;
+		srb->datalen = 16;
+	}
+	usb_disable_asynch(1);
+	ret = ss->transport(srb, ss);
+	usb_disable_asynch(0);
+	if (ret != USB_STOR_TRANSPORT_GOOD || (!flush && buf[0] < 3))
+		return -1;
+	return flush ? 0 : !!(buf[2] & 0x80);
+}

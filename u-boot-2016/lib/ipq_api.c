@@ -123,13 +123,13 @@ static bool is_any_button_pressed_for_enough_time(void)
 		counter--;
 		ts = get_timer(0);
 		led_state_on = false;
-		led_off("power_led");
+		led_off("blink_led");
 		do {
 			still_pressed = is_button_pressed(button.gpio, button.active_level);
 
 			if (!led_state_on && get_timer(ts) >= 500) {
 				led_state_on = true;
-				led_on("power_led");
+				led_on("blink_led");
 			}
 
 			udelay(10000);
@@ -139,7 +139,7 @@ static bool is_any_button_pressed_for_enough_time(void)
 	}
 
 	putc('\n');
-	led_on("power_led");
+	led_on("blink_led");
 
 	return still_pressed;
 }
@@ -151,11 +151,9 @@ static bool failsafe_env_exists(void)
 	if (!failsafe_start_mode)
 		return false;
 
-	if (strcmp(failsafe_start_mode, "always")) {
-		/* 非 always 模式，删除 failsafe 环境变量，防止重启后再次启动 httpd */
+	/* Leave the imported factory environment untouched. */
+	if (strcmp(failsafe_start_mode, "always"))
 		setenv("failsafe", NULL);
-		saveenv();
-	}
 
 	return true;
 }
@@ -177,7 +175,7 @@ static bool check_9008_mode_and_failsafe_env(void)
 		counter--;
 		ts = get_timer(0);
 		led_state_on = false;
-		led_off("power_led");
+		led_off("blink_led");
 
 		do {
 			if (tstc()) { /* we got a key press	*/
@@ -188,7 +186,7 @@ static bool check_9008_mode_and_failsafe_env(void)
 			}
 			if (!led_state_on && get_timer(ts) >= 500) {
 				led_state_on = true;
-				led_on("power_led");
+				led_on("blink_led");
 			}
 			udelay(10000);
 		} while (!abort && get_timer(ts) < 1000);
@@ -197,7 +195,7 @@ static bool check_9008_mode_and_failsafe_env(void)
 	}
 
 	putc('\n');
-	led_on("power_led");
+	led_on("blink_led");
 
 	/* 用户手动打断，直接进入命令行模式，不返回 */
 	if (abort)
@@ -274,7 +272,6 @@ void do_network_check(void)
 		printf("    ipaddr: %s\n", default_ipaddr);
 		printf("    netmask: %s\n", default_netmask);
 		printf("    serverip: %s\n", default_serverip);
-		saveenv();
 	}
 }
 

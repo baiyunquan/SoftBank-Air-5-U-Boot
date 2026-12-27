@@ -1,40 +1,80 @@
-<!DOCTYPE HTML>
-<html>
-
-<head>
-	<meta charset="utf-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
-	<title></title>
-	<link rel="stylesheet" href="/style.css">
-	<script src="/main.js"></script>
-</head>
-
-<body onload="appInit('sysinfo')" data-page="sysinfo">
-	<div class="app">
-		<aside id="sidebar" class="sidebar"></aside>
-		<div class="sidebar-overlay" id="sidebarOverlay"></div>
-		<button class="sidebar-toggle" id="sidebarToggle"></button>
-		<div class="main">
-			<div id="m">
-				<div class="card-title-section">
-					<h1 id="title" data-i18n="sysinfo.title"></h1>
-				</div>
-
-				<div class="card-main-section" id="board_info">
-					<div class="card-main-inner"></div>
-				</div>
-
-				<div class="card-main-section" id="flash_info">
-					<div class="card-main-inner"></div>
-				</div>
-
-				<div class="card-main-section" id="partitions_info">
-					<div class="card-main-inner"></div>
-				</div>
-			</div>
-			<div id="version"></div>
-		</div>
-	</div>
-</body>
-
-</html>
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SoftBank Air 5 · U-Boot 恢复</title><link rel="stylesheet" href="/style.css">
+<script defer src="/main.js"></script>
+</head><body>
+<header><div><strong><i></i>SoftBank Air 5</strong><span>CKB01 &nbsp; / &nbsp; IPQ8072A</span></div></header>
+<main>
+<small>U-BOOT &nbsp; / &nbsp; RECOVERY</small><h1>设备恢复</h1>
+<nav aria-label="恢复功能">
+<button data-tab="boot" aria-pressed="true">启动系统</button>
+<button data-tab="usb" aria-pressed="false">虚拟 U 盘</button>
+<button data-tab="spi" aria-pressed="false">更新 U-Boot</button>
+</nav>
+<section id="boot">
+<article>
+<h2>从内存启动</h2>
+<p>上传 Air 5 的 FIT 文件，校验后直接启动。U-Boot 不写入存储。若系统会自动挂载根盘，请使用独立的救援 initramfs。</p>
+<label>启动镜像 · ITB，最大 40 MiB<input type="file" id="fit" accept=".itb"></label>
+<button id="ram">上传并启动</button>
+</article>
+<article>
+<h2>从外置 U 盘启动</h2>
+<p>插入 U 盘。默认读取第一个 FAT 分区根目录下的 <code>uImage-initramfs.itb</code>。</p>
+<button id="external" class="secondary">读取 U 盘并启动</button>
+</article>
+</section>
+<section id="usb" hidden>
+<article>
+<h2>SDX55 虚拟存储</h2>
+<p>请先拔掉外置 U 盘。检测会重新枚举 USB，约需 35 秒。根据实际写保护和磁盘布局开放操作。</p>
+<button id="scan" class="secondary">检测虚拟 U 盘</button>
+</article>
+<div id="disks" hidden>
+<article>
+<small id="mode"></small>
+<h2>启动盘 <span id="bootSize"></span></h2>
+<p id="bootPolicy"></p>
+<button data-save="ipq.itb">下载 IPQ RAMFS</button>
+<button data-save="boot.bin" class="secondary">备份启动盘</button>
+<div id="stockPanel" hidden>
+<hr>
+<h2>临时刷写原厂虚拟盘</h2>
+<p>写入当前 FAT 盘并立即引导。原厂将盘保存在 SDX55 内存中，断电后会恢复。要保留原文件，请先下载备份。</p>
+<label>Air 5 启动镜像 · ITB<input type="file" id="stockFit" accept=".itb"></label>
+<label>ITB 的 SHA-256<input type="text" id="stockSum" maxlength="64" autocomplete="off" spellcheck="false"></label>
+<button id="stock" class="danger">写入、读回并启动</button>
+</div>
+</article>
+<article id="data" hidden>
+<h2>系统盘 <span id="dataSize"></span></h2>
+<p id="policy"></p>
+<button data-save="data.img" class="secondary">备份系统盘</button>
+<div id="upgrade" hidden>
+<hr>
+<h2>恢复或升级系统盘</h2>
+<p>仅限与启动盘内核匹配的同容量 <code>air5-rw.img</code>。会覆盖 LUN1 上的系统和所有配置。请先保存备份。</p>
+<label>完整镜像 · 未压缩 IMG<input type="file" id="image" accept=".img"></label>
+<label>镜像 SHA-256 · 备份时显示或由构建提供<input id="sum" type="text" autocomplete="off" maxlength="64" spellcheck="false"></label>
+<button id="restore" class="danger">写入系统盘</button>
+</div>
+</article>
+</div>
+</section>
+<section id="spi" hidden>
+<article>
+<h2>备份当前 U-Boot</h2>
+<p>导出 SPI NOR 上的 0:APPSBL 分区。请将备份保存在电脑上，供外部编程器恢复。</p>
+<button data-save="appsbl.bin" class="secondary">下载 APPSBL · 640 KiB</button>
+</article>
+<article>
+<h2>更新引导器</h2>
+<p class="warning">只有一份引导器。写入期间断电可能导致整机无法启动，届时网页恢复也将不可用。</p>
+<label>Air 5 专用包 · air5-uboot.bin<input type="file" id="loader" accept=".bin"></label>
+<button id="update" class="danger">校验并更新 U-Boot</button>
+</article>
+</section>
+<aside role="status" aria-live="polite"><div id="message">就绪</div><progress hidden max="100"></progress><div id="receipt"></div></aside>
+<footer>SoftBank Air 5 &nbsp; · &nbsp; OPPO CKB01 <span>本地恢复控制台</span></footer>
+</main></body></html>

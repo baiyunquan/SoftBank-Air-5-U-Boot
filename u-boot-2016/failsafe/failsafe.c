@@ -17,6 +17,7 @@
 #include <net/httpd.h>
 #include <failsafe/failsafe.h>
 #include <ipq_api.h>
+#include <air5.h>
 #ifdef CONFIG_DHCPD
 #include <net/dhcpd.h>
 #endif /* CONFIG_DHCPD */
@@ -39,27 +40,13 @@ bool httpd_debug_on;
 bool httpd_running = false;
 bool tcp_done = false;
 
-extern bool auto_action_pending;
-extern const void *upload_data;
-extern upgrade_type_t upgrade_type;
+bool auto_action_pending;
 
 typedef void (*register_uri_handlers_func_t)(struct httpd_instance *inst);
 
 register_uri_handlers_func_t register_uri_handlers_funcs[] = {
 	index_register_uri_handlers,
-	html_register_uri_handlers,
-	backup_register_uri_handlers,
-	env_register_uri_handlers,
-#ifdef CONFIG_FAILSAFE_MAC_MANAGEMENT
-	mac_register_uri_handlers,
-#endif /* CONFIG_FAILSAFE_MAC_MANAGEMENT */
-	mibib_register_uri_handlers,
-	misc_register_uri_handlers,
-	network_register_uri_handlers,
-	sysinfo_register_uri_handlers,
-	syslog_register_uri_handlers,
-	upgrade_register_uri_handlers,
-	webterm_register_uri_handlers,
+	air5_register_uri_handlers,
 };
 
 bool httpd_is_running(void)
@@ -229,18 +216,16 @@ static int do_httpd(cmd_tbl_t *cmdtp, int flag, int argc, char * const argv[])
 	net_netmask = string_to_ip(__stringify(CONFIG_NETMASK));
 #endif
 
-	ret = start_web_failsafe();
-
-	if (auto_action_pending) {
+	do {
+		auto_action_pending = false;
+		ret = start_web_failsafe();
+		if (!auto_action_pending)
+			break;
 		handle_success_led_state();
-		mdelay(1000);
-		if (upgrade_type == WEBFAILSAFE_UPGRADE_TYPE_INITRAMFS)
-			boot_from_mem((ulong)upload_data);
-		else
-			do_reset(NULL, 0, 0, NULL);
-	} else {
-		handle_fail_led_state();
-	}
+		air5_boot_prepared();
+		puts("Air 5: boot returned, restarting recovery.\n");
+	} while (1);
+	handle_fail_led_state();
 
 	return ret;
 }

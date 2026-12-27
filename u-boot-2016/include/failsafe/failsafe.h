@@ -68,13 +68,13 @@ static inline void handle_start_led_state(void)
 static inline void handle_fail_led_state(void)
 {
     led_all_off();
-	led_on("power_led");
+	led_on("blink_led");
 }
 
 static inline void handle_success_led_state(void)
 {
 	led_all_off();
-	led_on("system_led");
+	led_on("blink_led");
 }
 
 bool httpd_is_running(void);

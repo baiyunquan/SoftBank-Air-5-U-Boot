@@ -1,216 +1,59 @@
+# SoftBank Air 5 · OPPO CKB01
 
+IPQ8072A 专用 U-Boot，基于 QSDK 12.5 和 chenxin527 的 uBootKit。仅构建 CKB01，保留双 USB 控制器、PHY8/9 和原有网口初始化。恢复页使用 GPIO16 状态灯。
 
-# uBootKit - Qualcomm IPQ Platform U-Boot
+**首版待实机验收。** 恢复页没有登录验证，请在隔离网络中直连电脑。设备只有一个 APPSBL，首次安装前需备份 SPI 并准备外部编程器。网页升级要求已经运行本版引导器，原厂 U-Boot 不提供本页。
 
-## 项目简介
+## 启动和恢复
 
-- 支持通过 DHCP 为客户端分配 IP，无需手动固定 IP。
-- 自动过滤来自上级路由的 DHCP 报文（OFFER / ACK 等），防止干扰 U-Boot DHCP（IPQ50xx 暂不支持）。
-- 类 Argon 风格的 Web 界面，针对移动端也进行了优化。
+- 默认命令为 `bootipq_usb`。先尝试外置 USB 控制器 0x08a00000 的第一个 FAT 分区，优先读已有的 `hook_image`，默认文件名为 `uImage-initramfs.itb`。失败后尝试 0x08c00000 内置虚拟盘 LUN0 的整盘 FAT，两个入口都失败则进入网页。
+- 上电时按住 Reset 约 3 秒或中断串口倒计时执行 `httpd`。电脑直连网口，访问 <http://192.168.1.1/>。有 `custom_network` 环境设置时以串口提示为准。网络默认值只在内存中设置，不自动保存环境。恢复中不要连接上级局域网，U-Boot 会提供 DHCP。
+- 网页可上传独立 FIT 从 RAM 启动，也可手动读取外置盘。上传区位于 0x4c000000，FIT 暂存于 0x44000000。检查默认配置、内嵌 ARM64 Linux 内核及设备树、摘要、加载地址和大小。支持 CKB01 gzip 和原厂 HK09 未压缩 FIT。启动时追加 `air5.boot_source=ram`、`external` 或 `internal`。旧 Linux 的 init 可能忽略标记并自动挂载已有根盘。临时救援请使用独立 initramfs，测试内置系统前拔掉外置盘。
+- 只使用 USB 大容量存储，不包含 MHI、ADB、远程 shell、SDX55 分区操作或模式配置。网页仅注册下表相关接口、启动接口和静态资源。串口保留 U-Boot 命令行。
 
-## 浏览器兼容性
+## 虚拟盘和升级
 
-由于 Web 前端使用了很多新特性（gzip 压缩等），所以建议使用新版浏览器访问，过于古老的浏览器可能无法正常渲染。
+在“虚拟 U 盘”页手动检测。每次写入虚拟盘之前重新枚举，核对内侧控制器、`05c6:f000`、GET_MAX_LUN 和 SCSI 写保护。无法确认时不会发出写命令。
 
-| 浏览器 | 最低版本 | 推荐版本 | 兼容状态 |
-|:-------|:--------|:--------|:---------|
-| **Google Chrome** | 80+ | 最新版 | ✅ **兼容** |
-| **Microsoft Edge** | 80+ | 最新版 | ✅ **兼容** |
-| **Mozilla Firefox** | 75+ | 最新版 | ✅ **兼容** |
-| **Apple Safari** | 14.1+ | 最新版 | ✅ **兼容** |
-| **Opera** | 67+ | 最新版 | ✅ **兼容** |
-| **Internet Explorer** | - | - | ❌ **不兼容** |
+| 实际设备 | 备份 | 允许更新 |
+| --- | --- | --- |
+| 原厂 29 MiB 单盘 | IPQ FIT 或整个 FAT16 | 仅在单 LUN、无写保护且布局匹配时临时替换 FIT，读回后立即启动 |
+| 改造版 LUN0 | IPQ FIT 或整个 FAT | 保持只读 |
+| 改造版 LUN1 | 完整原始 IMG | 同尺寸、同内核构建的 AIR5ROOT 系统盘镜像，覆盖包括配置在内的全部内容 |
+| IPQ SPI NOR | 当前 640 KiB APPSBL | 本仓库打包的 `air5-uboot.bin`，仅写偏移 0x200000 至 0x2a0000 之前 |
 
-## 进 Web 界面
+原厂单盘来自 `/oatptmp/ipqimage.bin`，实际位于 `/run` 的 tmpfs。历史实机日志报告 59,392 个 512 字节扇区，写保护关闭。**单盘写入随模块断电消失。** 页面只识别实测的 FAT16 几何、两份一致的 FAT、固定长短文件名和从簇 2 开始的连续单文件。不会格式化未知磁盘。原厂 FAT16 最大 ITB 为 30,328,832 字节。
 
-默认后台 IP 为 192.168.1.1（进入 Web 后可在 “系统 -> 网络设置” 页面下自定义，建议修改为与上级路由不同网段的 IP）。
+改造脚本在双盘模式把 LUN0 设为只读、LUN1 设为可写。系统盘位于 `/data/air5-openwrt/air5-rw.img`，MBR 分区 1 占位，分区 2 自 LBA 4096 起为 ext4 AIR5ROOT。系统盘更新只替换 LUN1，不会更新 LUN0 内核。请自行核对系统与现有启动 FIT 的 BUILD_ID 和内核版本，U-Boot 只检查磁盘布局和摘要。110 MiB 和 140 MiB 不能混刷。不要上传整盘外置 USB 安装镜像、压缩包或单独的 squashfs。
 
-| 方法                                                   | 说明                                                         |
-| :----------------------------------------------------- | :----------------------------------------------------------- |
-| 按键                                                   | 有什么键就按什么键，Reset、WPS、Mesh、Joy、Screen、Sync 等等，除电源开关（部分机型有）外都能按。按住按键后给机器通电，观察到 LED 闪烁 3 次后常亮说明 httpd 已经启动。 |
-| 环境变量                                               | 设置 failsafe 环境变量：1. 设为 "always"，U-Boot 每次启动都会进入 Web，直到手动删除 failsafe 环境变量（测试用，日常使用一般用不上）；2. 设为其他任意合法非空值，U-Boot 会进入一次 Web 并删掉 failsafe 环境变量，防止下次启动重复进入 Web。 |
-| [uBootEnter](https://github.com/chenxin527/uBootEnter) | U-Boot 启动中断工具，可用于中断 U-Boot 自动启动流程，中断成功后会自动打开系统默认浏览器并跳转到 U-Boot Web 界面。IPQ50xx 暂不支持。 |
-| 其他                                                   | 通过 9008 启动时自动进入 Web；bootipq 失败后自动进入 Web；TTL 下手动执行 httpd 进入 Web。 |
+先下载备份，在电脑上确认保存并用 `sha256sum` 核对页面回执。虚拟盘写入需提供**新文件**的 SHA-256。写入后同步缓存并逐块读回比对。备份和还原需要完整暂存，最大 160 MiB，内存不足将拒绝。写入没有断电回滚。若 SPI 更新中断，保持供电并查看串口，可能需要编程器恢复。校验标签和摘要用于防止错包或损坏，不能证明发布者身份。
 
-## 支持设备
+## 构建
 
-| 平台    | 设备                        | 型号              | 备注                         |
-| :------ | :-------------------------- | :---------------- | :--------------------------- |
-| IPQ50xx | CMCC MR3000D-CI             | cmcc_mr3000d-ci   |                              |
-| IPQ50xx | CMCC PZ-L8                  | cmcc_pz-l8        |                              |
-| IPQ50xx | CMCC RAX3000Q(Y)            | cmcc_rax3000q     | LAN3 口（靠近 Reset 键）不通 |
-| IPQ50xx | CUCC VS010                  | cucc_vs010        |                              |
-| IPQ50xx | JDCloud AX3000              | jdcloud_ax3000    | 所有网口都可以使用；无法启动 6.18 内核的固件 ([pmyy-wt/jdc_re-cs-03](https://github.com/pmyy-wt/jdc_re-cs-03/releases) 仓库 2026-07-27 及之后的固件) |
-| IPQ53xx | JDCloud BE6500              | jdcloud_re-cs-06  |                              |
-| IPQ53xx | JDCloud ER2                 | jdcloud_re-cs-08  | 待测试；MAC 位置未明确       |
-| IPQ53xx | Xiaomi BE3600 Pro (5/8 Ethernet ports) | xiaomi_be3600-pro | 该机型正式版可能有锁，若有锁则不要刷写此 U-Boot |
-| IPQ60xx | AnySafe E1                  | anysafe_e1        | 待测试                        |
-| IPQ60xx | CMIOT AX18                  | cmiot_ax18        |                              |
-| IPQ60xx | GL.iNet AX1800              | glinet_gl-ax1800  | 待测试                        |
-| IPQ60xx | JDCloud AX6600 (Athena)     | jdcloud_re-cs-02  |                              |
-| IPQ60xx | JDCloud ER1                 | jdcloud_re-cs-07  |                              |
-| IPQ60xx | JDCloud AX1800 Pro (Arthur) | jdcloud_re-ss-01  |                              |
-| IPQ60xx | Link NN6000                 | link_nn6000       |                              |
-| IPQ60xx | OceanBlue Cloud S200-H      | oceanblue_s200-h  | 待测试                        |
-| IPQ60xx | Philips LY1800              | philips_ly1800    |                              |
-| IPQ60xx | Qihoo 360V6                 | qihoo_360v6       |                              |
-| IPQ60xx | Redmi AX5                   | redmi_ax5         | 待测试                        |
-| IPQ60xx | Redmi AX5 JDCloud           | redmi_ax5-jdcloud |                              |
-| IPQ60xx | SY Y6010                    | sy_y6010          |                              |
-| IPQ60xx | Xiaomi AX1800               | xiaomi_ax1800     | 待测试                        |
-| IPQ60xx | ZN M2                       | zn_m2             |                              |
-| IPQ807x | Aliyun AP8220               | aliyun_ap8220     |                              |
-| IPQ807x | Cradlepoint E320            | cradlepoint_e320  | 待测试；原机 CPU 有锁，需更换无锁 CPU 才能刷写此 U-Boot |
-| IPQ807x | Inseego FG2000              | inseego_fg2000    | 5G 网口未驱动                |
-| IPQ807x | OPPO CKB01 (SoftBank Air 5G) | oppo_ckb01       |                              |
-| IPQ807x | Redmi AX6                   | redmi_ax6         |                              |
-| IPQ807x | Xiaomi AX3600               | xiaomi_ax3600     |                              |
-| IPQ807x | Xiaomi AX9000               | xiaomi_ax9000     | 待测试                        |
+GitHub Actions 在推送 main 或手动运行时执行单一 CKB01 任务。使用仓库自带 ARMv7 GCC 和 `ipq807x_oppo_ckb01_defconfig`。Linux x86_64 下按 [.github/workflows/air5.yml](.github/workflows/air5.yml) 安装依赖，验证需要 Node.js。
 
-## 支持固件
-
-### eMMC 固件
-
-| 类型                                                | 支持 | 说明                                                         |
-| :-------------------------------------------------- | :--- | :----------------------------------------------------------- |
-| OpenWrt Factory                                     | 是   | 由 kernel 和 rootfs 简单拼接生成，其中 kernel 会被填充到固定大小（目前常见 6 MiB 和 12 MiB）。只要 kernel 大小为 2 MiB 的整数倍，U-Boot 均可自动识别。 |
-| OpenWrt Sysupgrade                                  | 是   | Tar 格式镜像，包含控制信息（板子型号）、kernel 和  rootfs。该格式固件由 untar 动态解析，对 kernel 大小无特殊要求。 |
-| 京东云官方固件                                      | 是   | 支持哪吒/后羿、赵云、亚瑟、雅典娜、太乙的官方固件；太乙 Plus 理论上和赵云一样（待验证）。 |
-| [ASUSWRT](https://github.com/N-wrt/asuswrt-ipq6018) | 是   | 去掉 64 字节的 Legacy Image 头后即为 Tar 格式镜像，与 OpenWrt Sysupgrade 类似，同样由 untar 动态解析。注意，U-Boot 仅完成刷写部分（将 kernel 与 rootfs 刷写到对应分区），前置工作请自行参考相关教程完成。 |
-
-### NAND 固件
-
-| 类型                                                | 支持 | 说明                                                         |
-| :-------------------------------------------------- | :--- | :----------------------------------------------------------- |
-| OpenWrt Factory                                     | 是   | 一般为 UBI 固件。整个固件都被刷写到 rootfs 分区，无需区分 kernel 大小。 |
-| OpenWrt Sysupgrade                                  | 否   | 格式同 eMMC 固件。暂不支持刷写。                             |
-| GL.iNet 官方固件                                    | 是   | 3.x 和 4.x 版本的固件均支持。                                |
-| [ASUSWRT](https://github.com/N-wrt/asuswrt-ipq6018) | 否   | 暂不支持刷写。                                               |
-
-### NOR 固件
-
-分区表参考高通 [meta-tools](https://github.com/chenxin527/meta-tools) 中的 nor-partition.xml。
-
-| 类型               | 支持 | 说明                             |
-| :----------------- | :--- | :------------------------------- |
-| OpenWrt Factory    | 是   | 格式及刷写方式与 eMMC 固件一致。 |
-| OpenWrt Sysupgrade | 是   | 格式及刷写方式与 eMMC 固件一致。 |
-
-## 快速开始
-
-### 下载编译好的文件
-
-不想自己编译的直接到 Release 中下载编译好的文件即可：[点击前往最新 Release](https://github.com/chenxin527/uboot-qsdk12.5-build/releases/latest)。
-
-### 自行编译
-
-#### 本地编译
-
-> 建议使用 Ubuntu 进行编译。
-
-##### 1. 克隆项目到本地
-
-```bash
-git clone https://github.com/chenxin527/uboot-qsdk12.5-build.git
-cd uboot-qsdk12.5-build
+```sh
+./build.sh
+./tests/verify.sh
 ```
 
-##### 2. 安装编译依赖
+产物目录为 `bin`。`air5-uboot.mbn` 是 Qualcomm ELF，`air5-uboot.bin` 在不改动 ELF 的前提下补齐到 640 KiB，最后 48 字节为板型标签和 SHA-256。网页只接受这个专用 BIN。原始 U-Boot 二进制和旧分区备份不能作为网页更新包。Actions 额外保留构建日志、链接映射和可用中间文件。验证失败会标记 UNVERIFIED 并继续上传。
 
-```bash
-sudo ./build.sh install_deps
+本地可用私有备份做额外测试。后两条需要 dosfstools 和 mtools，只操作临时副本。第三条还需 qemu-arm-static，会在 ARM 用户态运行 HTTP 分段接收和 FIT 读盘测试，故意修改镜像来验证拒绝路径。
+
+```sh
+./tests/verify.sh /path/to/air5-rw.img
+./tests/stock.sh /path/to/ipqimage.bin.original /path/to/uImage-initramfs.itb
+./tests/qemu.sh /path/to/ipqimage.bin.original /path/to/air5-ckb01-usb.img
 ```
 
-##### 3. 检查编译依赖
+## 上板验收
 
-```bash
-./build.sh check_deps
-```
+先通过受控测试启动确认串口、双网口、恢复页和两个控制器对应关系。分别验证外盘优先、无外盘回退和找不到有效 FIT 进入网页。对照串口和原始备份检查下载摘要，实测单盘临时写入、双盘读写及冷启动持久性。最后才测试 SPI 更新。GPIO6 等待与 GPIO12、GPIO5 时序参考原厂 APPSBL，IPQ 至 SDX55 的具体连线尚未实测确认。
 
-##### 4. 查看帮助文档
+## 致谢
 
-```bash
-用法: ./build.sh [命令] [参数]
-
-命令:
-  build <目标>            编译指定的目标
-  setup_env               在当前 Shell 中设置编译环境 (需使用 source 执行)
-  check_deps              检查编译所需的依赖
-  install_deps            安装编译所需的依赖 (需要 root 权限)
-  clean_cache             清理编译缓存
-  help                    显示此帮助信息
-
-编译目标:
-  all                     编译所有设备
-  <平台名>                编译指定平台下的所有设备
-  <设备名>                编译指定的单个设备
-
-支持的平台:
-  ipq50xx, ipq53xx, ipq60xx, ipq807x
-
-支持的设备:
-  ipq50xx:
-    cmcc_mr3000d-ci           CMCC MR3000D-CI
-    cmcc_pz-l8                CMCC PZ-L8
-    cmcc_rax3000q             CMCC RAX3000Q(Y)
-    cucc_vs010                CUCC VS010
-    jdcloud_ax3000            JDCloud AX3000
-
-  ipq53xx:
-    jdcloud_re-cs-06          JDCloud BE6500
-    jdcloud_re-cs-08          JDCloud ER2
-    xiaomi_be3600-pro         Xiaomi BE3600 Pro (5/8 Ethernet ports)
-
-  ipq60xx:
-    anysafe_e1                AnySafe E1
-    cmiot_ax18                CMIOT AX18
-    glinet_gl-ax1800          GL.iNet AX1800
-    jdcloud_re-cs-02          JDCloud AX6600 (Athena)
-    jdcloud_re-cs-07          JDCloud ER1
-    jdcloud_re-ss-01          JDCloud AX1800 Pro (Arthur)
-    link_nn6000               Link NN6000
-    oceanblue_s200-h          OceanBlue Cloud S200-H
-    philips_ly1800            Philips LY1800
-    qihoo_360v6               Qihoo 360V6
-    redmi_ax5                 Redmi AX5
-    redmi_ax5-jdcloud         Redmi AX5 JDCloud
-    sy_y6010                  SY Y6010
-    xiaomi_ax1800             Xiaomi AX1800
-    zn_m2                     ZN M2
-
-  ipq807x:
-    aliyun_ap8220             Aliyun AP8220
-    cradlepoint_e320          Cradlepoint E320
-    inseego_fg2000            Inseego FG2000
-    oppo_ckb01                OPPO CKB01 (SoftBank Air 5G)
-    redmi_ax6                 Redmi AX6
-    xiaomi_ax3600             Xiaomi AX3600
-    xiaomi_ax9000             Xiaomi AX9000
-
-
-示例:
-  ./build.sh build all                     编译所有设备
-  ./build.sh build ipq60xx                 编译 IPQ60xx 平台下的所有设备
-  ./build.sh build jdcloud_re-ss-01        编译 JDCloud AX1800 Pro (Arthur)
-  source ./build.sh setup_env              在当前 Shell 中设置编译环境
-  ./build.sh check_deps                    检查编译所需的依赖
-  sudo ./build.sh install_deps             安装编译所需的依赖
-```
-
-##### 5. 开始编译
-
-根据所需设备按需编译。
-
-#### 云编译
-
-Fork 本仓库后，在 GitHub Actions 中手动触发“构建并发布”工作流进行云编译。
-
-## 相关项目
-
-- [uBootEnter](https://github.com/chenxin527/uBootEnter): U-Boot 启动中断工具
-
-## 鸣谢
-
-- [qsdk/u-boot-2016](https://git.codelinaro.org/clo/qsdk/oss/boot/u-boot-2016/-/tree/NHSS.QSDK.12.5?ref_type=heads)
-- [Yuzhii0718/bl-mt798x-dhcpd](https://github.com/Yuzhii0718/bl-mt798x-dhcpd)
-- [1980490718/u-boot-2016](https://github.com/1980490718/u-boot-2016)
+- [QSDK U-Boot 2016](https://git.codelinaro.org/clo/qsdk/oss/boot/u-boot-2016/-/tree/NHSS.QSDK.12.5)
+- [uBootKit](https://github.com/chenxin527/uboot-qsdk12.5-build)
+- [Yuzhii0718 的 DHCP 实现](https://github.com/Yuzhii0718/bl-mt798x-dhcpd)
+- [1980490718 的 U-Boot 分支](https://github.com/1980490718/u-boot-2016)

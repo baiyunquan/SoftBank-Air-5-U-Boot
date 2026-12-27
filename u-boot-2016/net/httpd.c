@@ -16,6 +16,7 @@
 #include <linux/sizes.h>
 #include <failsafe/failsafe.h>
 #include <ipq_api.h>
+#include <air5.h>
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -52,7 +53,6 @@ enum httpd_session_status {
 	HTTPD_S_HEADER_RECVING,
 	HTTPD_S_PAYLOAD_RECVING,
 	HTTPD_S_FULL_RCVD,
-	HTTPD_S_HEADER_SENT,
 	HTTPD_S_RESPONDING,
 	HTTPD_S_CLOSING
 };
@@ -64,8 +64,6 @@ struct httpd_tcp_pdata {
 	u32 bufsize;
 
 	char *uri;
-	char *boundary;
-
 	int is_uploading;
 	char *upload_ptr;
 	u32 payload_size;
@@ -105,21 +103,9 @@ static LIST_HEAD(inst_head);
 static void httpd_tcp_callback(struct tcp_cb_data *cbd);
 static void httpd_std_err_response(struct tcp_cb_data *cbd, u32 code);
 
-static void *httpd_get_upload_buffer_ptr(size_t size)
+bool air5_upload_busy(void)
 {
-	uintptr_t load_addr;
-
-	if (gd->ram_size >= SZ_512M)
-		load_addr = CONFIG_SYS_SDRAM_BASE + SZ_256M;
-	else
-		load_addr = IPQ_TFTP_MIN_ADDR;
-
-	if (!is_memory_region_available(load_addr, size)) {
-        puts("Error: file size too large\n");
-        return NULL;
-    }
-
-	return (void *)load_addr;
+	return is_uploading;
 }
 
 static void dummy_urih_cb(enum httpd_uri_handler_status status,
@@ -301,6 +287,9 @@ u32 http_make_response_header(struct http_response_info *info, char *buff,
 	if (p >= buff + size)
 		return size;
 
+	if (info->digest)
+		p += snprintf(p, buff + size - p, "X-Air5-SHA256: %s\r\n", info->digest);
+
 	if (info->content_type)
 		p += snprintf(p, buff + size - p, "Content-Type: %s\r\n",
 			    info->content_type);
@@ -409,14 +398,12 @@ static int httpd_recv_hdr(struct httpd_instance *inst,
 {
 	struct httpd_tcp_pdata *pdata = cbd->pdata;
 	char *p, *payload_ptr, *uri_ptr, *fields_ptr;
-	char *cl_ptr, *ct_ptr, *b_ptr;
+	const char *cl_ptr, *action;
+	char *end;
+	u32 skip;
 	enum httpd_request_method method;
 	u32 size_rcvd, hdr_size, err_code = 400;
 	int ret = 0;
-
-	static const char content_length_str[] = "Content-Length:";
-	static const char content_type_str[] = "Content-Type:";
-	static const char boundary_str[] = "boundary=";
 
 	reset_headers();
 
@@ -463,8 +450,11 @@ static int httpd_recv_hdr(struct httpd_instance *inst,
 
 	while (line && *line) {
 		next_line = strstr(line, "\r\n");
-		if (!next_line)
-			break;
+		if (!next_line) {
+			next_line = line + strlen(line);
+			if (next_line != payload_ptr - 4)
+				goto bad_request;
+		}
 
 		*next_line = '\0';
 
@@ -485,6 +475,8 @@ static int httpd_recv_hdr(struct httpd_instance *inst,
 			*colon = ':';
 		}
 
+		if (next_line >= payload_ptr - 4)
+			break;
 		*next_line = '\r';
 		line = next_line + 2;
 	}
@@ -529,89 +521,41 @@ static int httpd_recv_hdr(struct httpd_instance *inst,
 
 	/* find required fields if this is a POST request */
 	if (method == HTTP_POST) {
-		/* Content-Length */
-		cl_ptr = strstr(fields_ptr, content_length_str);
-		if (cl_ptr) {
-			cl_ptr += sizeof(content_length_str) - 1;
-			while (*cl_ptr == ' ')
-				cl_ptr++;
-			pdata->payload_size = simple_strtoul(cl_ptr, NULL, 10);
-			httpd_debug("Content-Length: %d Bytes\n", pdata->payload_size);
+		/* Air 5 accepts a single raw body. No multipart scan over a disk image. */
+		cl_ptr = httpd_find_header("Content-Length");
+		action = httpd_find_header("X-Air5-Action");
+		if (!cl_ptr || !action || strcmp(action, uri_ptr) ||
+		    httpd_find_header("Transfer-Encoding") || strlen(cl_ptr) > 9 ||
+		    strncmp(uri_ptr, "/air5/", 6))
+			goto bad_request;
+		pdata->payload_size = simple_strtoul(cl_ptr, &end, 10);
+		if (*end || !pdata->payload_size || pdata->payload_size > AIR5_MAX ||
+		    !is_memory_region_available(AIR5_BUF, pdata->payload_size)) {
+			err_code = 413;
+			goto bad_request;
 		}
+		if (is_uploading || air5_transfer_busy) {
+			err_code = 503;
+			goto bad_request;
+		}
+		/* hdr_size counts previous segments too. */
+		skip = hdr_size - (pdata->bufsize - size_rcvd);
+		if (skip > cbd->datalen || cbd->datalen - skip > pdata->payload_size)
+			goto bad_request;
+		if (!strcmp(uri_ptr, "/air5/restore") || !strcmp(uri_ptr, "/air5/stock")) {
+			const char *digest = httpd_find_header("X-Air5-SHA256");
 
-		/* Content-Type */
-		ct_ptr = strstr(fields_ptr, content_type_str);
-		if (ct_ptr) {
-			p = strstr(ct_ptr, "\r\n");
-			if (p)
-				*p = 0;
-
-			b_ptr = strstr(ct_ptr, boundary_str);
-			/* only accept multipart/form-data */
-			if (!b_ptr)
+			if (!digest || strlen(digest) != 64)
 				goto bad_request;
-
-			b_ptr += sizeof(boundary_str) - 1;
-
-			if (*b_ptr == '\"') {
-				b_ptr++;
-				p = strchr(b_ptr, '\"');
-				if (p)
-					*p = 0;
-			} else {
-				p = strchr(b_ptr, '\r');
-				if (p)
-					*p = 0;
-			}
-
-			pdata->boundary = b_ptr;
-			debug("    Content-Type: boundary=\"%s\"\n", b_ptr);
+			strcpy(pdata->request.sha256, digest);
 		}
-
-		if (hdr_size + pdata->payload_size < sizeof(pdata->buf)) {
-			pdata->upload_size = pdata->bufsize - hdr_size;
-			if (!strcmp(pdata->uri, "/upload") ||
-				!strcmp(pdata->uri, "/console/upload")) {
-				/* 需要保存到空闲内存区域的数据 */
-				pdata->upload_ptr = httpd_get_upload_buffer_ptr(pdata->payload_size);
-				if (pdata->upload_ptr == NULL) {
-					tcp_close_conn(cbd->conn, 1);
-					return 1;
-				}
-				memcpy(pdata->upload_ptr, pdata->buf + hdr_size, pdata->upload_size);
-			} else {
-				/* 其他数据，直接保存在当前缓冲区中 */
-				pdata->upload_ptr = pdata->buf + hdr_size;
-			}
-		} else {
-			/* upload payload must be put into unused ram region */
-			if (is_uploading) {
-				printf("Only one upload can be performed\n");
-				tcp_close_conn(cbd->conn, 1);
-				return 1;
-			}
-
-			/* generate new upload identifier */
-			upload_id = rand();
-
-			/* calculate new cache address */
-			pdata->upload_ptr = httpd_get_upload_buffer_ptr(pdata->payload_size);
-			if (pdata->upload_ptr == NULL) {
-				tcp_close_conn(cbd->conn, 1);
-				return 1;
-			}
-
-			pdata->upload_size = cbd->datalen - hdr_size;
-			/* copy received parts to new cache */
-			memcpy(pdata->upload_ptr, cbd->data + hdr_size, pdata->upload_size);
-		}
-
-		httpd_debug("pdata->upload_ptr = 0x%lx\n", (ulong)pdata->upload_ptr);
+		pdata->upload_ptr = (char *)AIR5_BUF;
+		pdata->upload_size = cbd->datalen - skip;
+		memcpy(pdata->upload_ptr, cbd->data + skip, pdata->upload_size);
 
 		if (pdata->upload_size == pdata->payload_size) {
 			/* upload completed */
 			flush_cache((ulong)pdata->upload_ptr, pdata->payload_size);
-			pdata->upload_ptr[pdata->payload_size] = 0;
 			pdata->status = HTTPD_S_FULL_RCVD;
 		} else {
 			/* upload start time */
@@ -659,7 +603,6 @@ static int httpd_recv_payload(struct httpd_instance *inst,
 		}
 #endif
 		flush_cache((ulong)pdata->upload_ptr, pdata->payload_size);
-		pdata->upload_ptr[pdata->payload_size] = 0;
 		pdata->status = HTTPD_S_FULL_RCVD;
 		/* remove uploading mark */
 		pdata->is_uploading = 0;
@@ -670,163 +613,11 @@ static int httpd_recv_payload(struct httpd_instance *inst,
 	return 1;
 }
 
-static void *memstr(void *src, size_t limit, const char *str)
-{
-	int l2;
-	char *s1 = src;
-
-	if (!str)
-		return NULL;
-
-	l2 = strlen(str);
-
-	while (limit >= l2) {
-		limit--;
-		if (!memcmp(s1, str, l2))
-			return s1;
-		s1++;
-	}
-	return NULL;
-}
-
-static char *name_extract(char *s)
-{
-	char *name, *p;
-
-	if (*s == '\"') {
-		s++;
-		name = s;
-		p = strchr(s, '\"');
-		if (p)
-			*p = 0;
-	} else {
-		name = s;
-		p = strchr(s, '\r');
-		if (p)
-			*p = 0;
-	}
-
-	return name;
-}
-
-/**
- * httpd_parse_post_data - 解析 POST 请求的 multipart 数据
- * @cbd: TCP 回调数据
- *
- * 返回值: 0 成功, 1 需要继续等待, 其他值错误
- */
-static int httpd_parse_post_data(struct tcp_cb_data *cbd)
-{
-	struct httpd_tcp_pdata *pdata = cbd->pdata;
-	struct httpd_request *req = &pdata->request;
-	char *formdata[MAX_HTTP_FORM_VALUE_ITEMS];
-	char *formdata_end[MAX_HTTP_FORM_VALUE_ITEMS], *p, *payload_end;
-	char *boundary, *name_ptr, *filename_ptr;
-	u32 i, numformdata = 0, boundarylen;
-	struct httpd_form_value *val;
-
-	static const char name_str[] = "name=";
-	static const char filename_str[] = "filename=";
-
-	if (req->method != HTTP_POST || pdata->payload_size <= 0)
-		return 0;
-
-	boundarylen = strlen(pdata->boundary);
-	boundary = malloc(boundarylen + 3);
-	if (!boundary) {
-		/* out of memory */
-		tcp_close_conn(cbd->conn, 1);
-		return -ENOMEM;
-	}
-
-	/* add prefix -- */
-	boundary[0] = boundary[1] = '-';
-	memcpy(boundary + 2, pdata->boundary, boundarylen + 1);
-	boundarylen += 2;
-
-	/* record and split each formdata */
-	p = pdata->upload_ptr;
-	payload_end = pdata->upload_ptr + pdata->payload_size;
-	do {
-		p += boundarylen;
-		if (strncmp(p, "\r\n", 2))
-			break;
-
-		p += 2;
-
-		formdata[numformdata] = p;
-
-		p = memstr(p, payload_end - p, boundary);
-		if (!p)
-			break;
-
-		if (!strncmp(p - 2, "\r\n", 2))
-			p[-2] = 0;
-		else
-			*p = 0;
-
-		formdata_end[numformdata] = p - 2;
-		numformdata++;
-	} while (numformdata < MAX_HTTP_FORM_VALUE_ITEMS);
-
-	httpd_debug("numformdata: %u\n", numformdata);
-
-	/* process each formdata */
-	for (i = 0; i < numformdata; i++) {
-		val = &req->form.values[req->form.count];
-		p = strstr(formdata[i], "\r\n\r\n");
-		if (!p)
-			continue;
-
-		*p = 0;
-		p += 4;
-
-		/*
-		 * make the data aligned by 4.
-		 * the previous 3 CR/LFs can be used as buffer.
-		 */
-		val->data = (char *)(((uintptr_t)p) & (~(4 - 1)));
-
-		name_ptr = strstr(formdata[i], name_str);
-		filename_ptr = strstr(formdata[i], filename_str);
-
-		if (name_ptr) {
-			name_ptr += sizeof(name_str) - 1;
-			val->name = name_extract(name_ptr);
-		}
-
-		if (filename_ptr) {
-			filename_ptr += sizeof(filename_str) - 1;
-			val->filename = name_extract(filename_ptr);
-		}
-
-		val->size = formdata_end[i] - p;
-		req->form.count++;
-
-		/* move data if not aligned */
-		if (p != val->data) {
-			memmove((char *)val->data, p, val->size);
-			((char *)val->data)[val->size] = 0;
-		}
-
-		httpd_debug("formdata[%u]: name = %s, filename = %s, data = 0x%lx, size = %lu (0x%lx)\n",
-			i + 1, val->name, val->filename, (ulong)val->data, (ulong)val->size, (ulong)val->size);
-	}
-
-	free(boundary);
-
-	return 0;
-}
-
 static int httpd_handle_request(struct httpd_instance *inst,
 				 struct tcp_cb_data *cbd)
 {
-	bool parse_post_data_later;
 	struct httpd_tcp_pdata *pdata = cbd->pdata;
 	struct httpd_request *req = &pdata->request;
-
-	// TODO: 这个函数的作用是什么？
-	// schedule();
 
 	req->urih = httpd_find_uri_handler(inst, pdata->uri);
 	if (!req->urih) {
@@ -835,17 +626,11 @@ static int httpd_handle_request(struct httpd_instance *inst,
 		return 1;
 	}
 
-	if (!strcmp(pdata->uri, "/upload"))
-		parse_post_data_later = true;
-	else
-		parse_post_data_later = false;
-
-	if (!parse_post_data_later) {
-		if (httpd_parse_post_data(cbd)) {
-			tcp_close_conn(cbd->conn, 1);
-			pdata->status = HTTPD_S_CLOSING;
-			return 1;
-		}
+	if (req->method == HTTP_POST) {
+		req->form.count = 1;
+		req->form.values[0].name = "file";
+		req->form.values[0].data = pdata->upload_ptr;
+		req->form.values[0].size = pdata->payload_size;
 	}
 
 	/* call uri handler */
@@ -875,10 +660,7 @@ static int httpd_handle_request(struct httpd_instance *inst,
 			      pdata->response.size);
 	}
 
-	if (parse_post_data_later)
-		pdata->status = HTTPD_S_HEADER_SENT;
-	else
-		pdata->status = HTTPD_S_RESPONDING;
+	pdata->status = HTTPD_S_RESPONDING;
 
 	return 0;
 }
@@ -926,15 +708,6 @@ static void httpd_tx(struct httpd_instance *inst, struct tcp_cb_data *cbd)
 		}
 
 		return;
-	}
-
-	if (pdata->status == HTTPD_S_HEADER_SENT) {
-		if (httpd_parse_post_data(cbd)) {
-			tcp_close_conn(cbd->conn, 1);
-			pdata->status = HTTPD_S_CLOSING;
-			return;
-		}
-		pdata->status = HTTPD_S_RESPONDING;
 	}
 
 	/* call uri handler */

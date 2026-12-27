@@ -47,7 +47,7 @@ if (`which terser 2>/dev/null`) {
 );
 
 opendir(DIR, ".");
-@files =  grep { !/^\./ && !/(CVS|~)/ } readdir(DIR);
+@files = qw(index.html main.js style.css 404.html);
 closedir(DIR);
 
 foreach $file (@files) {

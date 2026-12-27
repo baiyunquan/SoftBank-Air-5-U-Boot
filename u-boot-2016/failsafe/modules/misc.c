@@ -31,10 +31,6 @@
 #include "../fs.h"
 #include "modules.h"
 
-struct reboot_session {
-	int dummy;
-};
-
 static int gunzip_and_send(struct httpd_response *response,
 		const struct fs_desc *file, const char *filename)
 {
@@ -164,56 +160,6 @@ static void index_handler(enum httpd_uri_handler_status status,
 		output_plain_file(response, "index.html");
 }
 
-static void version_handler(enum httpd_uri_handler_status status,
-        struct httpd_request *request,
-        struct httpd_response *response)
-{
-	if (status != HTTP_CB_NEW)
-		return;
-
-	response->status = HTTP_RESP_STD;
-
-	response->data = version_string;
-	response->size = strlen(response->data);
-
-	response->info.code = 200;
-	response->info.connection_close = 1;
-	response->info.content_type = "text/plain";
-}
-
-static void reboot_handler(enum httpd_uri_handler_status status,
-        struct httpd_request *request,
-        struct httpd_response *response)
-{
-	struct reboot_session *st;
-
-	if (status == HTTP_CB_NEW) {
-		st = calloc(1, sizeof(*st));
-		if (!st) {
-			response->info.code = 500;
-			return;
-		}
-
-		response->session_data = st;
-		response->status = HTTP_RESP_STD;
-		response->data = "rebooting";
-		response->size = strlen(response->data);
-		response->info.code = 200;
-		response->info.connection_close = 1;
-		response->info.content_type = "text/plain";
-		return;
-	}
-
-	if (status == HTTP_CB_CLOSED) {
-		st = response->session_data;
-		free(st);
-
-		/* Make sure the current HTTP session has fully closed before reset */
-		tcp_close_all_conn();
-		do_reset(NULL, 0, 0, NULL);
-	}
-}
-
 static void style_handler(enum httpd_uri_handler_status status,
         struct httpd_request *request,
         struct httpd_response *response)
@@ -230,99 +176,11 @@ static void js_handler(enum httpd_uri_handler_status status,
 		output_plain_file(response, "main.js");
 }
 
-void html_handler(enum httpd_uri_handler_status status,
-        struct httpd_request *request,
-        struct httpd_response *response)
-{
-	if (status != HTTP_CB_NEW)
-		return;
-
-	if (output_plain_file(response, request->urih->uri + 1))
-		not_found_handler(status, request, response);
-}
-
-/**
- * 负责处理上传类 HTML 页面内容的生成。包括以下页面：
- * art.html, cdt.html, firmware.html, initramfs.html,
- * mibib.html, ptable.html, simg.html, uboot.html
- */
-void upload_html_handler(enum httpd_uri_handler_status status,
-		struct httpd_request *request,
-		struct httpd_response *response)
-{
-	static char resp[512];
-	char page_name[32];
-	int cpy_len;
-
-	if (status != HTTP_CB_NEW)
-		return;
-
-	/* 5 == strlen(".html") */
-	cpy_len = strlen(request->urih->uri + 1) - 5;
-
-	/* page_name 只包含去掉 / 和 .html 后的内容 */
-	memcpy(page_name, request->urih->uri + 1, cpy_len);
-
-	page_name[cpy_len] = '\0';
-
-	snprintf(resp, sizeof(resp),
-		"<!DOCTYPE HTML>"
-		"<html>"
-		"<head>"
-		"	<meta charset='utf-8'>"
-		"	<meta name='viewport' content='width=device-width, initial-scale=1'>"
-		"	<title></title>"
-		"	<link rel='stylesheet' href='/style.css'>"
-		"	<script src='/main.js'></script>"
-		"</head>"
-		"<body onload='appInit(\"%s\")' data-page='%s'></body>"
-		"</html>", page_name, page_name);
-
-	response->status = HTTP_RESP_STD;
-	response->data = resp;
-	response->size = strlen(response->data);
-	response->info.code = 200;
-	response->info.connection_close = 1;
-	response->info.content_type = "text/html";
-}
-
 void index_register_uri_handlers(struct httpd_instance *inst)
 {
-    httpd_register_uri_handler(inst, "/", &index_handler, NULL);
-	httpd_register_uri_handler(inst, "/cgi-bin/luci", &index_handler, NULL);
-	httpd_register_uri_handler(inst, "/cgi-bin/luci/", &index_handler, NULL);
-	httpd_register_uri_handler(inst, "/index.html", &index_handler, NULL);
-}
-
-void html_register_uri_handlers(struct httpd_instance *inst)
-{
-    httpd_register_uri_handler(inst, "/firmware.html", &upload_html_handler, NULL);
-	httpd_register_uri_handler(inst, "/art.html", &upload_html_handler, NULL);
-	httpd_register_uri_handler(inst, "/cdt.html", &upload_html_handler, NULL);
-	httpd_register_uri_handler(inst, "/initramfs.html", &upload_html_handler, NULL);
-	httpd_register_uri_handler(inst, "/ptable.html", &upload_html_handler, NULL);
-	httpd_register_uri_handler(inst, "/simg.html", &upload_html_handler, NULL);
-	httpd_register_uri_handler(inst, "/uboot.html", &upload_html_handler, NULL);
-
-	httpd_register_uri_handler(inst, "/backup.html", &html_handler, NULL);
-	httpd_register_uri_handler(inst, "/env.html", &html_handler, NULL);
-	httpd_register_uri_handler(inst, "/mac.html", &html_handler, NULL);
-    httpd_register_uri_handler(inst, "/mibib.html", &upload_html_handler, NULL);
-	httpd_register_uri_handler(inst, "/network.html", &html_handler, NULL);
-	httpd_register_uri_handler(inst, "/syslog.html", &html_handler, NULL);
-	httpd_register_uri_handler(inst, "/webterm.html", &html_handler, NULL);
-
-	httpd_register_uri_handler(inst, "/reboot.html", &html_handler, NULL);
-	httpd_register_uri_handler(inst, "/settings.html", &html_handler, NULL);
-}
-
-void misc_register_uri_handlers(struct httpd_instance *inst)
-{
-    httpd_register_uri_handler(inst, "/main.js", &js_handler, NULL);
-	httpd_register_uri_handler(inst, "/style.css", &style_handler, NULL);
-
-	httpd_register_uri_handler(inst, "/reboot", &reboot_handler, NULL);
-	httpd_register_uri_handler(inst, "/version", &version_handler, NULL);
-
-	httpd_register_uri_handler(inst, "", &not_found_handler, NULL);
+	httpd_register_uri_handler(inst, "/", index_handler, NULL);
+	httpd_register_uri_handler(inst, "/index.html", index_handler, NULL);
+	httpd_register_uri_handler(inst, "/main.js", js_handler, NULL);
+	httpd_register_uri_handler(inst, "/style.css", style_handler, NULL);
+	httpd_register_uri_handler(inst, "", not_found_handler, NULL);
 }

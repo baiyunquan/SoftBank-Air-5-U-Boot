@@ -1198,7 +1198,7 @@ int xhci_register(struct udevice *dev, struct xhci_hccr *hccr,
 
 	return 0;
 err:
-	free(ctrl);
+	/* Driver model frees auto-allocated private data on failed probe. */
 	debug("%s: failed, ret=%d\n", __func__, ret);
 	return ret;
 }

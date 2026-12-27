@@ -45,7 +45,7 @@
 #define CONFIG_NR_DRAM_BANKS            1
 #define CONFIG_SKIP_LOWLEVEL_INIT
 
-#define CONFIG_SYS_BOOTM_LEN            (200 << 20)
+#define CONFIG_SYS_BOOTM_LEN            (48 << 20)
 #define HAVE_BLOCK_DEVICE
 /*
  * Size of malloc() pool
@@ -246,7 +246,7 @@ extern loff_t board_env_size;
 #define CONFIG_SYS_MEMTEST_END		CONFIG_SYS_MEMTEST_START + 0x100
 
 /* NSS firmware loaded using bootm */
-#define CONFIG_BOOTCOMMAND  "bootipq"
+#define CONFIG_BOOTCOMMAND  "bootipq_usb"
 #define CONFIG_BOOTARGS "console=ttyMSM0,115200n8"
 #define QCA_ROOT_FS_PART_NAME "rootfs"
 
@@ -297,6 +297,8 @@ extern loff_t board_env_size;
 #define CONFIG_USB_XHCI
 #define CONFIG_USB_XHCI_DWC3
 #define CONFIG_CMD_USB
+#define CONFIG_CMD_FAT
+#define CONFIG_FS_FAT
 #define CONFIG_DOS_PARTITION
 #define CONFIG_USB_STORAGE
 #define CONFIG_SYS_USB_XHCI_MAX_ROOT_PORTS      2
@@ -373,8 +375,6 @@ extern loff_t board_env_size;
 #define CONFIG_HTTPD
 #define CONFIG_TCP
 #define CONFIG_LIB_RAND
-#define CONFIG_HTTPD_DEBUG
-#define CONFIG_INCLUDE_EXTRA_DTB
 #define CONFIG_IPQ_MIBIB_RELOAD
 #define CONFIG_CALL_FUNC_CAPTURE
 
@@ -423,7 +423,6 @@ extern loff_t board_env_size;
 /*
  * Telnet Server support
  */
-#define CONFIG_TELNETD
 
 /*
  * wget support

@@ -1,0 +1,4 @@
+# Preserve the QSDK files' original DOS line endings.
+u-boot-2016/lib/ipq_api.c whitespace=cr-at-eol
+u-boot-2016/net/httpd.c whitespace=cr-at-eol
+u-boot-2016/include/net/httpd.h whitespace=cr-at-eol
